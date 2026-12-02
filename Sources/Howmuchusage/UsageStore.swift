@@ -381,12 +381,8 @@ final class UsageStore: ObservableObject {
     private func apply(_ incoming: UsageSnapshot, to provider: Provider, countsAsPoll: Bool) {
         update(provider) { state in
             let previous = state.snapshot
-            let chosen = UsageSnapshot.newest([previous, incoming]) ?? incoming
-            // Metadata (plan, email) from a live query survives a newer passive value.
-            var merged = chosen
-            if merged.planName == nil { merged.planName = incoming.planName ?? previous?.planName }
-            if merged.accountLabel == nil { merged.accountLabel = incoming.accountLabel ?? previous?.accountLabel }
-            if merged.credits.isEmpty { merged.credits = incoming.credits.isEmpty ? (previous?.credits ?? []) : incoming.credits }
+            // Metadata and account-only rows survive a newer passive value.
+            let merged = UsageSnapshot.merged(previous: previous, incoming: incoming)
             let changed = merged.hasDifferentUsage(than: previous)
             state.snapshot = merged
             if countsAsPoll {

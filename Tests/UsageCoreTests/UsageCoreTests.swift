@@ -306,6 +306,67 @@ final class DisplayTests: XCTestCase {
         XCTAssertNil(UsageSnapshot.newest([nil]))
     }
 
+    /// The popover used to lose "Weekly · Fable" and the extra-usage note
+    /// whenever the statusline value was newer than the last account query.
+    func testNewerPassiveValueKeepsWhatOnlyTheAccountQueryKnows() {
+        let reset = now.addingTimeInterval(3_600)
+        let account = UsageSnapshot(
+            provider: .claude,
+            windows: [
+                UsageWindow(kind: .session, usedPercent: 40, resetsAt: reset),
+                UsageWindow(kind: .weekly, usedPercent: 60, resetsAt: reset),
+                UsageWindow(kind: .weeklyModel("Fable"), usedPercent: 97, resetsAt: reset)
+            ],
+            planName: "Max",
+            source: .claudeOAuth,
+            observedAt: now,
+            notes: ["Extra usage on"],
+            credits: [CreditBalance(name: "Cloud credits", limitDollars: 250, remainingDollars: 235, expiresAt: nil)]
+        )
+        let statusline = UsageSnapshot(
+            provider: .claude,
+            windows: [
+                UsageWindow(kind: .session, usedPercent: 42, resetsAt: reset),
+                UsageWindow(kind: .weekly, usedPercent: 61, resetsAt: reset)
+            ],
+            source: .claudeStatusline,
+            observedAt: now.addingTimeInterval(30)
+        )
+
+        let merged = UsageSnapshot.merged(previous: account, incoming: statusline)
+        XCTAssertEqual(merged.source, .claudeStatusline, "the newest observation still wins")
+        XCTAssertEqual(merged.session?.usedPercent, 42)
+        XCTAssertEqual(merged.weekly?.usedPercent, 61)
+        XCTAssertEqual(merged.window(.weeklyModel("Fable"))?.usedPercent, 97)
+        XCTAssertEqual(merged.windows.count, 3)
+        XCTAssertEqual(merged.planName, "Max")
+        XCTAssertEqual(merged.notes, ["Extra usage on"])
+        XCTAssertEqual(merged.credits.count, 1)
+
+        // A second statusline update keeps them as well.
+        var later = statusline
+        later.observedAt = now.addingTimeInterval(60)
+        later.windows[0].usedPercent = 43
+        let again = UsageSnapshot.merged(previous: merged, incoming: later)
+        XCTAssertEqual(again.session?.usedPercent, 43)
+        XCTAssertEqual(again.window(.weeklyModel("Fable"))?.usedPercent, 97)
+
+        // The next account query is the truth again, including what it dropped.
+        var fresh = account
+        fresh.observedAt = now.addingTimeInterval(90)
+        fresh.windows.removeLast()
+        fresh.notes = []
+        let replaced = UsageSnapshot.merged(previous: again, incoming: fresh)
+        XCTAssertEqual(replaced.windows.count, 2)
+        XCTAssertEqual(replaced.notes, [])
+
+        // An older passive value changes nothing; no previous value means incoming as is.
+        var stale = statusline
+        stale.observedAt = now.addingTimeInterval(-600)
+        XCTAssertEqual(UsageSnapshot.merged(previous: account, incoming: stale), account)
+        XCTAssertEqual(UsageSnapshot.merged(previous: nil, incoming: statusline), statusline)
+    }
+
     func testUsageChangeDetectionIgnoresMetadata() {
         let windows = [UsageWindow(kind: .session, usedPercent: 10, resetsAt: now)]
         let a = UsageSnapshot(provider: .codex, windows: windows, planName: "Pro", source: .codexAppServer, observedAt: now)

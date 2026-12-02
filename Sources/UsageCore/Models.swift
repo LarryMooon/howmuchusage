@@ -187,6 +187,31 @@ public struct UsageSnapshot: Codable, Equatable, Sendable {
         return lhs != rhs
     }
 
+    /// What to show after `incoming` arrives while `previous` is on screen.
+    ///
+    /// The newest observation wins. What only an account query knows is kept
+    /// when a newer passive value (statusline, local log) takes over: plan,
+    /// account, credits, notes and windows the passive source never reports,
+    /// such as per-model weekly caps. Without that those rows vanish each
+    /// time Claude Code updates its statusline and return on the next poll.
+    /// A kept window still carries its own reset time, so it turns unknown
+    /// once that passes; the next account query replaces all of it.
+    public static func merged(previous: UsageSnapshot?, incoming: UsageSnapshot) -> UsageSnapshot {
+        guard let previous else { return incoming }
+        var merged = newest([previous, incoming]) ?? incoming
+        if merged.planName == nil { merged.planName = incoming.planName ?? previous.planName }
+        if merged.accountLabel == nil { merged.accountLabel = incoming.accountLabel ?? previous.accountLabel }
+        if merged.credits.isEmpty { merged.credits = incoming.credits.isEmpty ? previous.credits : incoming.credits }
+
+        if !merged.source.isActiveAccountQuery, previous.provider == incoming.provider {
+            // Only the snapshot on screen can hold more than the winner does.
+            let kinds = Set(merged.windows.map(\.kind))
+            merged.windows += previous.windows.filter { !kinds.contains($0.kind) }
+            if merged.notes.isEmpty { merged.notes = previous.notes }
+        }
+        return merged
+    }
+
     /// All sources report server-side values, so the most recently observed
     /// one wins. Ties go to active account queries.
     public static func newest(_ candidates: [UsageSnapshot?]) -> UsageSnapshot? {
