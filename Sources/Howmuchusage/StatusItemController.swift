@@ -232,17 +232,27 @@ final class StatusItemController: NSObject {
         if statusItem.length != width { statusItem.length = width }
         statusView.compact = compact
         statusView.blocks = blocks
-        statusItem.button?.toolTip = tooltip()
+        let summary = tooltip()
+        statusItem.button?.toolTip = summary
+        // The item is drawn by hand, so without this VoiceOver has nothing to read.
+        statusItem.button?.setAccessibilityLabel("Howmuchusage. " + summary.replacingOccurrences(of: "\n", with: ". "))
     }
 
+    /// Same values the menu bar draws: a window whose reset has passed reads
+    /// "unknown" here too, never the percentage from before the reset.
     private func tooltip() -> String {
-        store.visibleProviders.map { provider in
+        let now = store.now
+        return store.visibleProviders.map { provider in
             let state = store.state(for: provider)
-            guard let snapshot = state.snapshot else { return "\(provider.displayName): not connected" }
-            let lines = [snapshot.session, snapshot.weekly].compactMap { $0 }
-                .map { "\($0.shortLabel) \($0.remainingPercent)% left" }
+            guard let snapshot = state.snapshot, let freshness = store.freshness(for: provider) else {
+                return "\(provider.displayName): not connected"
+            }
+            let lines = UsageDisplay.headlineLines(for: snapshot, freshness: freshness, now: now)
+                .map { line in
+                    line.remainingPercent.map { "\(line.label) \($0)% left" } ?? "\(line.label) unknown"
+                }
                 .joined(separator: ", ")
-            return "\(provider.displayName): \(lines) · \(UsageFormat.age(since: snapshot.observedAt, now: store.now))"
+            return "\(provider.displayName): \(lines) · \(UsageFormat.age(since: snapshot.observedAt, now: now))"
         }
         .joined(separator: "\n")
     }

@@ -464,6 +464,7 @@ struct CreditRow: View {
 
     private var detail: String {
         guard let expiresAt = credit.expiresAt else { return credit.amountText }
+        if expiresAt <= now { return "\(credit.amountText) · expired" }
         return "\(credit.amountText) · expires in \(UsageFormat.timeUntil(expiresAt, now: now))"
     }
 }
