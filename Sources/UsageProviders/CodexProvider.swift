@@ -38,12 +38,14 @@ public final class CodexProvider: @unchecked Sendable {
     private var resolvedExecutable: URL?
 
     private let clientVersion: String
+    private let requestTimeout: TimeInterval
     private var onPush: SnapshotHandler?
     private var onAccountChanged: EventHandler?
     private var onLoginCompleted: LoginHandler?
 
-    public init(clientVersion: String) {
+    public init(clientVersion: String, requestTimeout: TimeInterval = 20) {
         self.clientVersion = clientVersion
+        self.requestTimeout = requestTimeout
     }
 
     public func setHandlers(push: SnapshotHandler?, accountChanged: EventHandler?, loginCompleted: LoginHandler?) {
@@ -78,7 +80,7 @@ public final class CodexProvider: @unchecked Sendable {
     public func read(now: Date = Date()) async throws -> UsageSnapshot {
         let client = try await ensureClient()
 
-        let accountData = try await client.request("account/read", params: ["refreshToken": false])
+        let accountData = try await request(client, "account/read", params: ["refreshToken": false])
         let accountResponse = try JSONDecoder().decode(CodexAccountResponseDTO.self, from: accountData)
         guard let account = accountResponse.account else {
             throw CodexProviderError.signedOut
@@ -87,7 +89,7 @@ public final class CodexProvider: @unchecked Sendable {
             throw CodexProviderError.apiKeyAccount
         }
 
-        let limitsData = try await client.request("account/rateLimits/read")
+        let limitsData = try await request(client, "account/rateLimits/read")
         let limits = try JSONDecoder().decode(CodexRateLimitsResponseDTO.self, from: limitsData)
         guard let codexLimits = limits.codexSnapshot else {
             throw CodexProviderError.noUsageData
@@ -107,14 +109,14 @@ public final class CodexProvider: @unchecked Sendable {
     /// Raw `account/rateLimits/read` result, for diagnostics.
     public func readRaw() async throws -> Data {
         let client = try await ensureClient()
-        return try await client.request("account/rateLimits/read")
+        return try await request(client, "account/rateLimits/read")
     }
 
     /// Starts ChatGPT sign-in through app-server and returns the browser URL.
     /// Completion arrives via the `loginCompleted` handler.
     public func startChatGPTLogin() async throws -> URL {
         let client = try await ensureClient()
-        let data = try await client.request("account/login/start", params: ["type": "chatgpt"])
+        let data = try await request(client, "account/login/start", params: ["type": "chatgpt"])
         let response = try JSONDecoder().decode(CodexLoginStartDTO.self, from: data)
         guard let raw = response.authUrl, let url = URL(string: raw) else {
             throw CodexAppServerClient.ClientError.server(code: -1, message: "No sign-in URL returned")
@@ -138,6 +140,21 @@ public final class CodexProvider: @unchecked Sendable {
         return try body()
     }
 
+    /// Sends a request; an app-server that stays silent is given up on. It
+    /// is still "running", so without this every later read would reuse it
+    /// and time out again until the app is relaunched.
+    private func request(_ client: CodexAppServerClient, _ method: String, params: [String: Any]? = nil) async throws -> Data {
+        do {
+            return try await client.request(method, params: params)
+        } catch let error as CodexAppServerClient.ClientError {
+            if case .timeout = error {
+                locked { if self.client === client { self.client = nil } }
+                client.stop()
+            }
+            throw error
+        }
+    }
+
     private func ensureClient() async throws -> CodexAppServerClient {
         let (existing, override) = locked { (client, executableOverride) }
 
@@ -156,7 +173,8 @@ public final class CodexProvider: @unchecked Sendable {
 
         let fresh = CodexAppServerClient(
             executableURL: executable,
-            environment: BinaryLocator.childEnvironment(prependingDirectoryOf: executable)
+            environment: BinaryLocator.childEnvironment(prependingDirectoryOf: executable),
+            requestTimeout: requestTimeout
         )
         fresh.setHandlers(
             notification: { [weak self] method, params in

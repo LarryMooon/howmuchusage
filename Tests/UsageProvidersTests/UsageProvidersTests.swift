@@ -118,6 +118,26 @@ final class CodexProviderTests: XCTestCase {
         await fulfillment(of: [completed], timeout: 5)
     }
 
+    /// A process that is alive but no longer answers must be replaced, or
+    /// every later read times out until the app is relaunched.
+    func testUnresponsiveAppServerIsRestartedAfterATimeout() async throws {
+        let marker = try temporaryDirectory().appendingPathComponent("hung-once").path
+        let fakeCodex = try makeFakeCodexExecutable(environment: ["FAKE_HANG_ONCE_MARKER": marker])
+        let provider = CodexProvider(clientVersion: "test", requestTimeout: 1)
+        provider.setExecutableOverride(fakeCodex.path)
+        defer { provider.shutdown() }
+
+        do {
+            _ = try await provider.read()
+            XCTFail("expected a timeout")
+        } catch {
+            XCTAssertEqual(error as? CodexAppServerClient.ClientError, .timeout(method: "account/read"))
+        }
+
+        let snapshot = try await provider.read()
+        XCTAssertEqual(snapshot.session?.remainingPercent, 60, "the next read starts a fresh app-server")
+    }
+
     func testMissingExecutableIsReportedAsNotInstalled() async {
         let provider = CodexProvider(clientVersion: "test")
         provider.setExecutableOverride("/nonexistent/codex")
@@ -723,10 +743,11 @@ func fakeServerPath() throws -> String {
 }
 
 /// A stand-in `codex` executable that ignores `app-server` and runs the fake.
-func makeFakeCodexExecutable() throws -> URL {
+func makeFakeCodexExecutable(environment: [String: String] = [:]) throws -> URL {
     let directory = try temporaryDirectory()
     let executable = directory.appendingPathComponent("codex")
-    let script = "#!/bin/sh\nexec /usr/bin/env python3 \(StatuslineBridge.shellQuote(try fakeServerPath()))\n"
+    let variables = environment.map { "\($0.key)=\(StatuslineBridge.shellQuote($0.value)) " }.joined()
+    let script = "#!/bin/sh\nexec /usr/bin/env \(variables)python3 \(StatuslineBridge.shellQuote(try fakeServerPath()))\n"
     try Data(script.utf8).write(to: executable)
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
     return executable

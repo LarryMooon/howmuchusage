@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Minimal stand-in for `codex app-server` used by tests (stdio, JSONL, no "jsonrpc" field)."""
 import json
+import os
 import sys
+import time
 
 RATE_LIMITS = {
     "ordinaryUsageAllowed": True,
@@ -40,6 +42,11 @@ for raw in sys.stdin:
     if method == "initialize":
         send({"id": request_id, "result": {"userAgent": "fake/1.0", "codexHome": "/tmp/codex", "platformFamily": "unix", "platformOs": "macos"}})
     elif method == "account/read":
+        marker = os.environ.get("FAKE_HANG_ONCE_MARKER")
+        if marker and not os.path.exists(marker):
+            # The first process stops answering for good; a restarted one works.
+            open(marker, "w").close()
+            time.sleep(3600)
         if limits_read:
             send(PUSH)  # sparse rolling update arrives between reads
         send({"id": request_id, "result": {"account": {"type": "chatgpt", "email": "me@example.com", "planType": "pro"}, "requiresOpenaiAuth": True}})
