@@ -269,6 +269,7 @@ public final class ClaudeProvider: @unchecked Sendable {
     }
 
     public func read(now: Date = Date()) async throws -> UsageSnapshot {
+        await clearResolvedWriteBackProblem(now: now)
         var credentials = try await self.credentials(reload: false)
         if credentials.isExpired(now: now) {
             // Claude Code may have renewed the login since the last read.
@@ -299,6 +300,24 @@ public final class ClaudeProvider: @unchecked Sendable {
         }
     }
 
+    /// A failed write-back leaves this app on a renewed login that only lives
+    /// in memory, with a warning on screen. Once the store holds a valid login
+    /// again (the user ran /login, or the save had gone through after all),
+    /// that login is adopted and the warning goes away instead of lingering
+    /// until the next renewal or app restart.
+    private func clearResolvedWriteBackProblem(now: Date) async {
+        let (pending, allowed) = locked { (writeBackProblemStorage != nil, keychainAllowed) }
+        guard pending,
+              let stored = try? await store.read(allowKeychain: allowed),
+              !stored.isExpired(now: now) else {
+            return
+        }
+        locked {
+            cached = stored
+            writeBackProblemStorage = nil
+        }
+    }
+
     /// Raw usage response, for diagnostics (`howmuchusage-probe claude --raw`).
     public func readRaw(now: Date = Date()) async throws -> Data {
         let credentials = try await self.credentials(reload: true)
@@ -317,6 +336,9 @@ public final class ClaudeProvider: @unchecked Sendable {
                 return (false, keychainAllowed)
             }
             lastRefreshAttempt = now
+            // A new attempt gets its own verdict; an old one must not be
+            // repeated for an unrelated failure.
+            lastRefreshFailure = nil
             return (true, keychainAllowed)
         }
         guard claimed else { throw locked { lastRefreshFailure } ?? ClaudeProviderError.tokenExpired }
@@ -327,6 +349,8 @@ public final class ClaudeProvider: @unchecked Sendable {
                 cached = stored.credentials
                 lastRefreshAttempt = nil
                 lastRefreshFailure = nil
+                // A valid stored login is all Claude Code needs.
+                writeBackProblemStorage = nil
             }
             return stored.credentials
         }
@@ -338,9 +362,21 @@ public final class ClaudeProvider: @unchecked Sendable {
         let response: ClaudeTokenRefresh.Response
         do {
             response = try await refresher.refresh(refreshToken: refreshToken, now: now)
-        } catch ClaudeProviderError.refreshRejected {
-            locked { lastRefreshFailure = .refreshRejected }
-            throw ClaudeProviderError.refreshRejected
+        } catch let error as ClaudeProviderError {
+            locked {
+                if case .network = error {
+                    // The request most likely never arrived (offline, or Wi-Fi
+                    // still coming back after wake), so the refresh token is
+                    // unspent: let the normal poll backoff retry instead of
+                    // locking renewal out for ten minutes.
+                    lastRefreshAttempt = nil
+                } else {
+                    // Repeat the real reason (rejected, slowed down, server
+                    // error) while the retry wait lasts.
+                    lastRefreshFailure = error
+                }
+            }
+            throw error
         }
 
         // Re-read right before writing: never overwrite a newer login.
