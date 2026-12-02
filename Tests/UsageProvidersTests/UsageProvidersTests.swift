@@ -639,6 +639,44 @@ final class StatuslineBridgeTests: XCTestCase {
     }
 }
 
+final class ProcessRunnerTests: XCTestCase {
+    private let shell = URL(fileURLWithPath: "/bin/sh")
+
+    func testReturnsOutputAndStatus() throws {
+        let result = try ProcessRunner.runBlocking(shell, arguments: ["-c", "cat; echo problem >&2; exit 3"], stdin: Data("hello".utf8), timeout: 10)
+        XCTAssertEqual(result.stdoutText, "hello")
+        XCTAssertEqual(result.stderrText, "problem\n")
+        XCTAssertEqual(result.status, 3)
+        XCTAssertFalse(result.timedOut)
+    }
+
+    /// A previous statusline command or a login shell can leave a background
+    /// child holding the output pipe. The timeout still has to return.
+    func testTimeoutReturnsWhileALeftoverChildHoldsThePipe() throws {
+        let started = Date()
+        let result = try ProcessRunner.runBlocking(shell, arguments: ["-c", "echo started; sleep 15 & wait"], timeout: 1)
+        XCTAssertTrue(result.timedOut)
+        XCTAssertEqual(result.stdoutText, "started\n", "output written before the timeout is kept")
+        XCTAssertLessThan(Date().timeIntervalSince(started), 8, "must not wait for the leftover child")
+    }
+
+    func testCommandThatExitsButLeavesAChildBehindDoesNotBlock() throws {
+        let started = Date()
+        let result = try ProcessRunner.runBlocking(shell, arguments: ["-c", "sleep 15 & echo /usr/bin/tool"], timeout: 10)
+        XCTAssertEqual(result.status, 0)
+        XCTAssertFalse(result.timedOut)
+        XCTAssertEqual(result.stdoutText, "/usr/bin/tool\n")
+        XCTAssertLessThan(Date().timeIntervalSince(started), 8)
+    }
+
+    func testTimeoutKillsACommandThatIgnoresTerminate() throws {
+        let started = Date()
+        let result = try ProcessRunner.runBlocking(shell, arguments: ["-c", "trap '' TERM; sleep 15; echo done"], timeout: 1)
+        XCTAssertTrue(result.timedOut)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 10)
+    }
+}
+
 final class BinaryLocatorTests: XCTestCase {
     func testFindsCLIInsideDesktopAppBundle() throws {
         let root = try temporaryDirectory()

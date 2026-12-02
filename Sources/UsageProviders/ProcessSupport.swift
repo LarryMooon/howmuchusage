@@ -15,8 +15,8 @@ final class LockedData: @unchecked Sendable {
     private let lock = NSLock()
     private var storage = Data()
 
-    func set(_ data: Data) {
-        lock.lock(); storage = data; lock.unlock()
+    func append(_ data: Data) {
+        lock.lock(); storage.append(data); lock.unlock()
     }
 
     var value: Data {
@@ -40,6 +40,11 @@ final class LockedFlag: @unchecked Sendable {
 }
 
 public enum ProcessRunner {
+    /// How long a timed-out command gets to exit after SIGTERM before SIGKILL.
+    static let terminateGrace: TimeInterval = 2
+    /// How long output is still collected after the command itself exited.
+    static let pipeDrainGrace: TimeInterval = 2
+
     /// Runs a short-lived command off the main thread with a hard timeout.
     public static func run(
         _ executable: URL,
@@ -87,23 +92,30 @@ public enum ProcessRunner {
 
         try process.run()
 
+        // Collected chunk by chunk so whatever arrived is still returned when
+        // a pipe never reaches end-of-file (see below).
         let out = LockedData()
         let err = LockedData()
         let group = DispatchGroup()
-        group.enter()
-        DispatchQueue.global(qos: .utility).async {
-            out.set(outPipe.fileHandleForReading.readDataToEndOfFile())
-            group.leave()
-        }
-        group.enter()
-        DispatchQueue.global(qos: .utility).async {
-            err.set(errPipe.fileHandleForReading.readDataToEndOfFile())
-            group.leave()
-        }
-
-        if let stdin {
-            try? inPipe.fileHandleForWriting.write(contentsOf: stdin)
-            try? inPipe.fileHandleForWriting.close()
+        for (pipe, sink) in [(outPipe, out), (errPipe, err)] {
+            group.enter()
+            DispatchQueue.global(qos: .utility).async {
+                // Plain read(2): returns as soon as anything arrived, unlike
+                // FileHandle.read(upToCount:), which waits for a full buffer.
+                let descriptor = pipe.fileHandleForReading.fileDescriptor
+                var buffer = [UInt8](repeating: 0, count: 65_536)
+                while true {
+                    let count = read(descriptor, &buffer, buffer.count)
+                    if count > 0 {
+                        sink.append(Data(buffer[0..<count]))
+                    } else if count < 0, errno == EINTR {
+                        continue
+                    } else {
+                        break
+                    }
+                }
+                group.leave()
+            }
         }
 
         let timedOut = LockedFlag()
@@ -113,10 +125,27 @@ public enum ProcessRunner {
                 process.terminate()
             }
         }
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: killer)
+        // A command that ignores the polite request is killed outright.
+        let hardKiller = DispatchWorkItem {
+            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+        }
+        let queue = DispatchQueue.global(qos: .utility)
+        queue.asyncAfter(deadline: .now() + timeout, execute: killer)
+        queue.asyncAfter(deadline: .now() + timeout + terminateGrace, execute: hardKiller)
+
+        // Written after the timeout is armed: a command that never reads its
+        // input would otherwise block this write forever once the pipe fills.
+        if let stdin {
+            try? inPipe.fileHandleForWriting.write(contentsOf: stdin)
+            try? inPipe.fileHandleForWriting.close()
+        }
         process.waitUntilExit()
         killer.cancel()
-        group.wait()
+        hardKiller.cancel()
+        // The pipes normally close with the command. A background child it
+        // left behind (a daemon started by a shell profile, a `cmd &` in a
+        // statusline) keeps them open, so the wait for the rest is bounded.
+        _ = group.wait(timeout: .now() + pipeDrainGrace)
 
         return ProcessResult(
             status: process.terminationStatus,
