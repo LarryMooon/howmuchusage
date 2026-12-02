@@ -140,7 +140,7 @@ public struct ClaudeCredentialWriter: Sendable {
         ), result.status == 0 else {
             return nil
         }
-        return Data(result.stdoutText.trimmingCharacters(in: .whitespacesAndNewlines).utf8)
+        return ClaudeCredentialStore.secretData(fromSecurityOutput: result.stdoutText)
     }
 
     /// The existing item's account, so the update replaces it instead of

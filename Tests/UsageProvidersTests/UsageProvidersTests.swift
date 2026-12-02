@@ -159,6 +159,24 @@ final class ClaudeProviderTests: XCTestCase {
         }
     }
 
+    /// `security -w` answers in hex when the login holds non-ASCII bytes.
+    func testSecurityOutputIsDecodedWhenPrintedAsHex() throws {
+        let login = Data(#"{"claudeAiOauth":{"accessToken":"tok","expiresAt":4102444800000},"mcpOAuth":{"사내 서버|1":{}}}"#.utf8)
+        let hex = login.map { String(format: "%02x", $0) }.joined()
+
+        let decoded = ClaudeCredentialStore.secretData(fromSecurityOutput: hex + "\n")
+        XCTAssertEqual(decoded, login, "the exact stored bytes come back")
+        XCTAssertEqual(try ClaudeCredentials.parse(decoded).accessToken, "tok")
+        XCTAssertEqual(ClaudeCredentialStore.secretData(fromSecurityOutput: hex.uppercased()), login)
+
+        // Plain text answers are left alone, apart from the trailing newline.
+        let plain = #"{"claudeAiOauth":{"accessToken":"tok"}}"#
+        XCTAssertEqual(ClaudeCredentialStore.secretData(fromSecurityOutput: plain + "\n"), Data(plain.utf8))
+        XCTAssertEqual(ClaudeCredentialStore.secretData(fromSecurityOutput: "abc"), Data("abc".utf8), "odd length is not hex")
+        XCTAssertEqual(ClaudeCredentialStore.secretData(fromSecurityOutput: "zz"), Data("zz".utf8))
+        XCTAssertEqual(ClaudeCredentialStore.secretData(fromSecurityOutput: ""), Data())
+    }
+
     func testRetryAfterHeaderParsing() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         XCTAssertEqual(ClaudeUsageClient.retryAfter("120", now: now), 120)

@@ -85,6 +85,36 @@ public final class ClaudeCredentialStore: @unchecked Sendable {
         try await readStored(allowKeychain: allowKeychain).credentials
     }
 
+    /// The stored bytes behind `security find-generic-password -w` output.
+    /// The tool prints a secret as text only when every byte is printable
+    /// ASCII; otherwise (for example a login JSON holding a non-English MCP
+    /// server name) it prints the bytes as one run of hex digits. A login is
+    /// JSON and never looks like that, so an all-hex answer is decoded.
+    static func secretData(fromSecurityOutput output: String) -> Data {
+        let text = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        let digits = Array(text.utf8)
+        guard !digits.isEmpty, digits.count % 2 == 0 else { return Data(digits) }
+
+        var bytes = [UInt8]()
+        bytes.reserveCapacity(digits.count / 2)
+        for index in stride(from: 0, to: digits.count, by: 2) {
+            guard let high = hexValue(digits[index]), let low = hexValue(digits[index + 1]) else {
+                return Data(digits)
+            }
+            bytes.append(high << 4 | low)
+        }
+        return Data(bytes)
+    }
+
+    private static func hexValue(_ digit: UInt8) -> UInt8? {
+        switch digit {
+        case UInt8(ascii: "0")...UInt8(ascii: "9"): return digit - UInt8(ascii: "0")
+        case UInt8(ascii: "a")...UInt8(ascii: "f"): return digit - UInt8(ascii: "a") + 10
+        case UInt8(ascii: "A")...UInt8(ascii: "F"): return digit - UInt8(ascii: "A") + 10
+        default: return nil
+        }
+    }
+
     public func readStored(allowKeychain: Bool) async throws -> ClaudeStoredLogin {
         var keychainError: ClaudeProviderError?
 
@@ -97,7 +127,7 @@ public final class ClaudeCredentialStore: @unchecked Sendable {
                 timeout: 120
             )
             if result.status == 0 {
-                let data = Data(result.stdoutText.trimmingCharacters(in: .whitespacesAndNewlines).utf8)
+                let data = Self.secretData(fromSecurityOutput: result.stdoutText)
                 do {
                     let credentials = try ClaudeCredentials.parse(data)
                     return ClaudeStoredLogin(credentials: credentials, data: data, location: .keychain)
