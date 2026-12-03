@@ -1,5 +1,26 @@
 # Howmuchusage Release Notes
 
+## Unreleased
+
+Found by the 2026-12-02 audit; not built or published yet.
+
+- **Fixed: Codex Free showed `5h --` / `1w --`.** A plan with only a 30-day
+  window now shows that window (`30d`) in the menu bar and popover.
+- **Fixed: Claude login renewal after a network hiccup.** A renewal that
+  failed because the network was not up yet (typically right after wake) no
+  longer blocks renewal for ten minutes. The reason shown while waiting is
+  the one from the latest attempt, and the "saving it for Claude Code
+  failed" warning goes away once a valid login is stored again.
+- **Fixed: per-model weekly rows flickering.** *Weekly · Fable* and the extra
+  usage note no longer disappear while a newer statusline value is shown.
+- **Fixed: Codex stuck after an unresponsive app-server.** A process that
+  stops answering is replaced on the next check.
+- **Fixed: helper commands could hang past their timeout** (a command
+  ignoring the stop request, or a background child keeping the output open).
+- Logins that `security` prints as hex (non-ASCII content) are read.
+- The tooltip matches the menu bar after a reset, and VoiceOver reads the
+  menu bar item.
+
 ## 2.1.0
 
 - **Claude login renewal (optional, off by default).** Turn on *Renew Claude
