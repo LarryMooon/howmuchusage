@@ -174,6 +174,21 @@ public struct UsageSnapshot: Codable, Equatable, Sendable {
     public var session: UsageWindow? { window(.session) }
     public var weekly: UsageWindow? { window(.weekly) }
 
+    /// The rows drawn in the menu bar and at the top of the popover: session
+    /// and weekly when the plan has them. A plan with neither (Codex Free has
+    /// a single 30-day window) shows its own time windows instead of two
+    /// empty rows. Windows without a duration are internal codenames and are
+    /// never promoted.
+    public var headlineWindows: [UsageWindow] {
+        let standard = [session, weekly].compactMap { $0 }
+        if !standard.isEmpty { return standard }
+        let timed = windows.filter { window in
+            if case .other = window.kind { return window.durationMinutes != nil }
+            return false
+        }
+        return Array(timed.prefix(2))
+    }
+
     /// Windows other than the two headline rows.
     public var extraWindows: [UsageWindow] {
         windows.filter { $0.kind != .session && $0.kind != .weekly }

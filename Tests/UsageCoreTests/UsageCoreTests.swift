@@ -367,6 +367,43 @@ final class DisplayTests: XCTestCase {
         XCTAssertEqual(UsageSnapshot.merged(previous: nil, incoming: statusline), statusline)
     }
 
+    /// Codex Free reports one 30-day window and no 5h/1w windows. The menu
+    /// bar used to draw `5h --` / `1w --` for it although the value was live.
+    func testPlanWithoutSessionOrWeeklyShowsItsOwnWindow() throws {
+        let data = Data(#"{"rateLimits":{"limitId":"codex","primary":{"usedPercent":15,"windowDurationMins":43200,"resetsAt":1802300000},"secondary":null,"planType":"free"}}"#.utf8)
+        let limits = try XCTUnwrap(JSONDecoder().decode(CodexRateLimitsResponseDTO.self, from: data).codexSnapshot)
+        let snapshot = CodexUsageMapper.snapshot(from: limits, account: nil, observedAt: now)
+        XCTAssertNil(snapshot.session)
+        XCTAssertNil(snapshot.weekly)
+
+        let lines = UsageDisplay.headlineLines(for: snapshot, freshness: .live, now: now)
+        XCTAssertEqual(lines.map(\.label), ["30d"])
+        XCTAssertEqual(lines.first?.remainingPercent, 85)
+        XCTAssertEqual(lines.first?.level, .good)
+
+        // Session and weekly keep their rows; other windows do not join them.
+        let reset = now.addingTimeInterval(3_600)
+        let usual = UsageSnapshot(
+            provider: .codex,
+            windows: [
+                UsageWindow(kind: .session, usedPercent: 10, resetsAt: reset, durationMinutes: 300),
+                UsageWindow(kind: .other("30d"), usedPercent: 15, resetsAt: reset, durationMinutes: 43_200)
+            ],
+            source: .codexAppServer,
+            observedAt: now
+        )
+        XCTAssertEqual(usual.headlineWindows.map(\.kind), [.session])
+
+        // Internal codenames carry no duration and never become headline rows.
+        let codename = UsageSnapshot(
+            provider: .claude,
+            windows: [UsageWindow(kind: .other("Nimbus Quill"), usedPercent: 5, resetsAt: nil)],
+            source: .claudeOAuth,
+            observedAt: now
+        )
+        XCTAssertTrue(codename.headlineWindows.isEmpty)
+    }
+
     func testUsageChangeDetectionIgnoresMetadata() {
         let windows = [UsageWindow(kind: .session, usedPercent: 10, resetsAt: now)]
         let a = UsageSnapshot(provider: .codex, windows: windows, planName: "Pro", source: .codexAppServer, observedAt: now)

@@ -75,7 +75,7 @@ struct ProviderSection: View {
             header(state)
 
             if let snapshot = state.snapshot, let freshness = store.freshness(for: provider) {
-                ForEach([snapshot.session, snapshot.weekly].compactMap { $0 }, id: \.self) { window in
+                ForEach(snapshot.headlineWindows, id: \.self) { window in
                     BatteryUsageRow(line: UsageDisplay.line(for: window, freshness: freshness, now: store.now), now: store.now)
                 }
                 // Unlabeled internal limits (API codenames) are left to the probe CLI.
@@ -164,7 +164,8 @@ struct BatteryUsageRow: View {
             HStack(alignment: .firstTextBaseline) {
                 Text(line.displayLabel)
                     .font(.system(size: 11, weight: .bold, design: .rounded))
-                    .frame(width: 26, alignment: .leading)
+                    .fixedSize()
+                    .frame(minWidth: 26, alignment: .leading)
                 Text(line.remainingPercent.map { "\($0)% left" } ?? "unknown")
                     .font(.system(size: 12, weight: .semibold, design: .rounded))
                     .monospacedDigit()

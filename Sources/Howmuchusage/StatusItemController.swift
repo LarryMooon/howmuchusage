@@ -224,7 +224,17 @@ final class StatusItemController: NSObject {
             }
             let session = snapshot.session.map { UsageDisplay.line(for: $0, freshness: freshness, now: now) }
             let weekly = snapshot.weekly.map { UsageDisplay.line(for: $0, freshness: freshness, now: now) }
-            return UsageStatusView.Block(tag: provider.shortTag, rows: [session, weekly])
+            if session != nil || weekly != nil {
+                return UsageStatusView.Block(tag: provider.shortTag, rows: [session, weekly])
+            }
+            // A plan without 5h/1w windows (Codex Free: one 30-day window)
+            // shows what it has; an unused row stays blank instead of `1w --`.
+            let lines = UsageDisplay.headlineLines(for: snapshot, freshness: freshness, now: now)
+            guard !lines.isEmpty else {
+                return UsageStatusView.Block(tag: provider.shortTag, rows: [nil, nil])
+            }
+            let rows: [DisplayLine?] = [lines[0], lines.count > 1 ? lines[1] : nil]
+            return UsageStatusView.Block(tag: provider.shortTag, rows: rows, placeholders: ["", ""])
         }
 
         let compact = isCompact
@@ -264,8 +274,10 @@ final class StatusItemController: NSObject {
 final class UsageStatusView: NSView {
     struct Block: Equatable {
         let tag: String
-        /// Session row, weekly row. `nil` draws `--`.
+        /// Session row, weekly row. `nil` draws the placeholder with `--`.
         let rows: [DisplayLine?]
+        /// Labels for missing rows; an empty one leaves the row blank.
+        var placeholders: [String] = ["5h", "1w"]
     }
 
     static let tagWidth: CGFloat = 13
@@ -316,7 +328,9 @@ final class UsageStatusView: NSView {
 
         let rowsX = originX + Self.tagWidth
         for (index, line) in block.rows.prefix(2).enumerated() {
-            drawRow(line, placeholder: index == 0 ? "5h" : "1w", row: index, originX: rowsX)
+            let placeholder = index < block.placeholders.count ? block.placeholders[index] : ""
+            if line == nil, placeholder.isEmpty { continue }
+            drawRow(line, placeholder: placeholder, row: index, originX: rowsX)
         }
     }
 
