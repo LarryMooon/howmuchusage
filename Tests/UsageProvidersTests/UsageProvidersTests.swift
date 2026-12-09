@@ -118,6 +118,26 @@ final class CodexProviderTests: XCTestCase {
         await fulfillment(of: [completed], timeout: 5)
     }
 
+    /// A process that is alive but no longer answers must be replaced, or
+    /// every later read times out until the app is relaunched.
+    func testUnresponsiveAppServerIsRestartedAfterATimeout() async throws {
+        let marker = try temporaryDirectory().appendingPathComponent("hung-once").path
+        let fakeCodex = try makeFakeCodexExecutable(environment: ["FAKE_HANG_ONCE_MARKER": marker])
+        let provider = CodexProvider(clientVersion: "test", requestTimeout: 1)
+        provider.setExecutableOverride(fakeCodex.path)
+        defer { provider.shutdown() }
+
+        do {
+            _ = try await provider.read()
+            XCTFail("expected a timeout")
+        } catch {
+            XCTAssertEqual(error as? CodexAppServerClient.ClientError, .timeout(method: "account/read"))
+        }
+
+        let snapshot = try await provider.read()
+        XCTAssertEqual(snapshot.session?.remainingPercent, 60, "the next read starts a fresh app-server")
+    }
+
     func testMissingExecutableIsReportedAsNotInstalled() async {
         let provider = CodexProvider(clientVersion: "test")
         provider.setExecutableOverride("/nonexistent/codex")
@@ -157,6 +177,24 @@ final class ClaudeProviderTests: XCTestCase {
         } catch {
             XCTAssertEqual(error as? ClaudeProviderError, .keychainNotAllowed)
         }
+    }
+
+    /// `security -w` answers in hex when the login holds non-ASCII bytes.
+    func testSecurityOutputIsDecodedWhenPrintedAsHex() throws {
+        let login = Data(#"{"claudeAiOauth":{"accessToken":"tok","expiresAt":4102444800000},"mcpOAuth":{"사내 서버|1":{}}}"#.utf8)
+        let hex = login.map { String(format: "%02x", $0) }.joined()
+
+        let decoded = ClaudeCredentialStore.secretData(fromSecurityOutput: hex + "\n")
+        XCTAssertEqual(decoded, login, "the exact stored bytes come back")
+        XCTAssertEqual(try ClaudeCredentials.parse(decoded).accessToken, "tok")
+        XCTAssertEqual(ClaudeCredentialStore.secretData(fromSecurityOutput: hex.uppercased()), login)
+
+        // Plain text answers are left alone, apart from the trailing newline.
+        let plain = #"{"claudeAiOauth":{"accessToken":"tok"}}"#
+        XCTAssertEqual(ClaudeCredentialStore.secretData(fromSecurityOutput: plain + "\n"), Data(plain.utf8))
+        XCTAssertEqual(ClaudeCredentialStore.secretData(fromSecurityOutput: "abc"), Data("abc".utf8), "odd length is not hex")
+        XCTAssertEqual(ClaudeCredentialStore.secretData(fromSecurityOutput: "zz"), Data("zz".utf8))
+        XCTAssertEqual(ClaudeCredentialStore.secretData(fromSecurityOutput: ""), Data())
     }
 
     func testRetryAfterHeaderParsing() {
@@ -282,6 +320,98 @@ final class ClaudeTokenRenewalTests: XCTestCase {
         XCTAssertEqual(snapshot.windows.first?.usedPercent, 12, "the renewed login is still used by this app")
         XCTAssertNotNil(provider.writeBackProblem)
         XCTAssertEqual(try ClaudeCredentials.parse(Data(contentsOf: file)).accessToken, "at-old")
+    }
+
+    /// Waking from sleep often polls before Wi-Fi is back. That must not lock
+    /// renewal out for ten minutes: the refresh token was never spent.
+    func testNetworkFailureDuringRenewalIsRetriedOnTheNextPoll() async throws {
+        let file = try expiredLogin(in: try temporaryDirectory())
+        var refreshCalls = 0
+        StubURLProtocol.handler = { request in
+            if request.url == ClaudeTokenRefreshClient.endpoint {
+                refreshCalls += 1
+                if refreshCalls == 1 { return (StubURLProtocol.offline, Data()) }
+                return (200, Data(#"{"access_token":"at-new","refresh_token":"rt-new","expires_in":28800}"#.utf8))
+            }
+            return (200, Self.usageBody)
+        }
+        let provider = provider(file: file)
+
+        do {
+            _ = try await provider.read(now: now)
+            XCTFail("expected a network error")
+        } catch {
+            guard case .network? = error as? ClaudeProviderError else { return XCTFail("unexpected \(error)") }
+        }
+
+        let snapshot = try await provider.read(now: now.addingTimeInterval(30))
+        XCTAssertEqual(snapshot.windows.first?.usedPercent, 12)
+        XCTAssertEqual(refreshCalls, 2, "the next poll renews instead of waiting out the ten-minute backoff")
+        XCTAssertEqual(try ClaudeCredentials.parse(Data(contentsOf: file)).accessToken, "at-new")
+    }
+
+    /// While a failed renewal waits to be retried, the reason shown is the one
+    /// from that attempt, not a rejection left over from an earlier one.
+    func testRetryWaitRepeatsTheLatestFailureNotAnOlderRejection() async throws {
+        let file = try expiredLogin(in: try temporaryDirectory())
+        var status = 400
+        StubURLProtocol.handler = { _ in (status, Data(#"{"error":"x"}"#.utf8)) }
+        let provider = provider(file: file)
+
+        func failure(at offset: TimeInterval) async -> ClaudeProviderError? {
+            do {
+                _ = try await provider.read(now: now.addingTimeInterval(offset))
+                XCTFail("expected an error")
+                return nil
+            } catch {
+                return error as? ClaudeProviderError
+            }
+        }
+
+        let first = await failure(at: 0)
+        XCTAssertEqual(first, .refreshRejected)
+
+        // Past the retry wait the server is merely unwell.
+        status = 503
+        let second = await failure(at: ClaudeProvider.refreshRetryInterval + 60)
+        XCTAssertEqual(second, .http(status: 503))
+        let third = await failure(at: ClaudeProvider.refreshRetryInterval + 120)
+        XCTAssertEqual(third, .http(status: 503), "a server error must not be reported as \"run /login\"")
+    }
+
+    /// After a failed save the warning asks the user to run /login in Claude
+    /// Code. Once they did, the warning has to go away on its own.
+    func testWriteBackWarningClearsOnceTheStoreHoldsAValidLogin() async throws {
+        let directory = try temporaryDirectory()
+        let file = try expiredLogin(in: directory)
+        StubURLProtocol.handler = { request in
+            if request.url == ClaudeTokenRefreshClient.endpoint {
+                try? FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory.path)
+                return (200, Data(#"{"access_token":"at-new","refresh_token":"rt-new","expires_in":28800}"#.utf8))
+            }
+            return (200, Self.usageBody)
+        }
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path) }
+
+        let provider = provider(file: file)
+        _ = try await provider.read(now: now)
+        XCTAssertNotNil(provider.writeBackProblem)
+
+        // Still nothing usable stored: the warning stays.
+        _ = try await provider.read(now: now.addingTimeInterval(60))
+        XCTAssertNotNil(provider.writeBackProblem)
+
+        // The user signs Claude Code in again.
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+        try Data(#"{"claudeAiOauth":{"accessToken":"at-relogin","refreshToken":"rt-relogin","expiresAt":4102444800000}}"#.utf8).write(to: file)
+        var usedToken: String?
+        StubURLProtocol.handler = { request in
+            usedToken = request.value(forHTTPHeaderField: "Authorization")
+            return (200, Self.usageBody)
+        }
+        _ = try await provider.read(now: now.addingTimeInterval(120))
+        XCTAssertNil(provider.writeBackProblem, "the stored login is valid again")
+        XCTAssertEqual(usedToken, "Bearer at-relogin", "both apps share the stored login again")
     }
 
     func testErrorDescriptionHidesLongSecrets() {
@@ -414,6 +544,8 @@ final class ClaudeTokenRenewalTests: XCTestCase {
 /// Serves canned responses to a URLSession configured with it.
 final class StubURLProtocol: URLProtocol {
     nonisolated(unsafe) static var handler: ((URLRequest) -> (Int, Data))?
+    /// Status a handler returns to make the request fail like a dead network.
+    static let offline = -1
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -424,6 +556,10 @@ final class StubURLProtocol: URLProtocol {
             return
         }
         let (status, body) = handler(request)
+        if status == StubURLProtocol.offline {
+            client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+            return
+        }
         let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: body)
@@ -523,6 +659,44 @@ final class StatuslineBridgeTests: XCTestCase {
     }
 }
 
+final class ProcessRunnerTests: XCTestCase {
+    private let shell = URL(fileURLWithPath: "/bin/sh")
+
+    func testReturnsOutputAndStatus() throws {
+        let result = try ProcessRunner.runBlocking(shell, arguments: ["-c", "cat; echo problem >&2; exit 3"], stdin: Data("hello".utf8), timeout: 10)
+        XCTAssertEqual(result.stdoutText, "hello")
+        XCTAssertEqual(result.stderrText, "problem\n")
+        XCTAssertEqual(result.status, 3)
+        XCTAssertFalse(result.timedOut)
+    }
+
+    /// A previous statusline command or a login shell can leave a background
+    /// child holding the output pipe. The timeout still has to return.
+    func testTimeoutReturnsWhileALeftoverChildHoldsThePipe() throws {
+        let started = Date()
+        let result = try ProcessRunner.runBlocking(shell, arguments: ["-c", "echo started; sleep 15 & wait"], timeout: 1)
+        XCTAssertTrue(result.timedOut)
+        XCTAssertEqual(result.stdoutText, "started\n", "output written before the timeout is kept")
+        XCTAssertLessThan(Date().timeIntervalSince(started), 8, "must not wait for the leftover child")
+    }
+
+    func testCommandThatExitsButLeavesAChildBehindDoesNotBlock() throws {
+        let started = Date()
+        let result = try ProcessRunner.runBlocking(shell, arguments: ["-c", "sleep 15 & echo /usr/bin/tool"], timeout: 10)
+        XCTAssertEqual(result.status, 0)
+        XCTAssertFalse(result.timedOut)
+        XCTAssertEqual(result.stdoutText, "/usr/bin/tool\n")
+        XCTAssertLessThan(Date().timeIntervalSince(started), 8)
+    }
+
+    func testTimeoutKillsACommandThatIgnoresTerminate() throws {
+        let started = Date()
+        let result = try ProcessRunner.runBlocking(shell, arguments: ["-c", "trap '' TERM; sleep 15; echo done"], timeout: 1)
+        XCTAssertTrue(result.timedOut)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 10)
+    }
+}
+
 final class BinaryLocatorTests: XCTestCase {
     func testFindsCLIInsideDesktopAppBundle() throws {
         let root = try temporaryDirectory()
@@ -569,10 +743,11 @@ func fakeServerPath() throws -> String {
 }
 
 /// A stand-in `codex` executable that ignores `app-server` and runs the fake.
-func makeFakeCodexExecutable() throws -> URL {
+func makeFakeCodexExecutable(environment: [String: String] = [:]) throws -> URL {
     let directory = try temporaryDirectory()
     let executable = directory.appendingPathComponent("codex")
-    let script = "#!/bin/sh\nexec /usr/bin/env python3 \(StatuslineBridge.shellQuote(try fakeServerPath()))\n"
+    let variables = environment.map { "\($0.key)=\(StatuslineBridge.shellQuote($0.value)) " }.joined()
+    let script = "#!/bin/sh\nexec /usr/bin/env \(variables)python3 \(StatuslineBridge.shellQuote(try fakeServerPath()))\n"
     try Data(script.utf8).write(to: executable)
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
     return executable

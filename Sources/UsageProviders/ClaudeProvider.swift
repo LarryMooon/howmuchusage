@@ -85,6 +85,36 @@ public final class ClaudeCredentialStore: @unchecked Sendable {
         try await readStored(allowKeychain: allowKeychain).credentials
     }
 
+    /// The stored bytes behind `security find-generic-password -w` output.
+    /// The tool prints a secret as text only when every byte is printable
+    /// ASCII; otherwise (for example a login JSON holding a non-English MCP
+    /// server name) it prints the bytes as one run of hex digits. A login is
+    /// JSON and never looks like that, so an all-hex answer is decoded.
+    static func secretData(fromSecurityOutput output: String) -> Data {
+        let text = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        let digits = Array(text.utf8)
+        guard !digits.isEmpty, digits.count % 2 == 0 else { return Data(digits) }
+
+        var bytes = [UInt8]()
+        bytes.reserveCapacity(digits.count / 2)
+        for index in stride(from: 0, to: digits.count, by: 2) {
+            guard let high = hexValue(digits[index]), let low = hexValue(digits[index + 1]) else {
+                return Data(digits)
+            }
+            bytes.append(high << 4 | low)
+        }
+        return Data(bytes)
+    }
+
+    private static func hexValue(_ digit: UInt8) -> UInt8? {
+        switch digit {
+        case UInt8(ascii: "0")...UInt8(ascii: "9"): return digit - UInt8(ascii: "0")
+        case UInt8(ascii: "a")...UInt8(ascii: "f"): return digit - UInt8(ascii: "a") + 10
+        case UInt8(ascii: "A")...UInt8(ascii: "F"): return digit - UInt8(ascii: "A") + 10
+        default: return nil
+        }
+    }
+
     public func readStored(allowKeychain: Bool) async throws -> ClaudeStoredLogin {
         var keychainError: ClaudeProviderError?
 
@@ -97,7 +127,7 @@ public final class ClaudeCredentialStore: @unchecked Sendable {
                 timeout: 120
             )
             if result.status == 0 {
-                let data = Data(result.stdoutText.trimmingCharacters(in: .whitespacesAndNewlines).utf8)
+                let data = Self.secretData(fromSecurityOutput: result.stdoutText)
                 do {
                     let credentials = try ClaudeCredentials.parse(data)
                     return ClaudeStoredLogin(credentials: credentials, data: data, location: .keychain)
@@ -269,6 +299,7 @@ public final class ClaudeProvider: @unchecked Sendable {
     }
 
     public func read(now: Date = Date()) async throws -> UsageSnapshot {
+        await clearResolvedWriteBackProblem(now: now)
         var credentials = try await self.credentials(reload: false)
         if credentials.isExpired(now: now) {
             // Claude Code may have renewed the login since the last read.
@@ -299,6 +330,24 @@ public final class ClaudeProvider: @unchecked Sendable {
         }
     }
 
+    /// A failed write-back leaves this app on a renewed login that only lives
+    /// in memory, with a warning on screen. Once the store holds a valid login
+    /// again (the user ran /login, or the save had gone through after all),
+    /// that login is adopted and the warning goes away instead of lingering
+    /// until the next renewal or app restart.
+    private func clearResolvedWriteBackProblem(now: Date) async {
+        let (pending, allowed) = locked { (writeBackProblemStorage != nil, keychainAllowed) }
+        guard pending,
+              let stored = try? await store.read(allowKeychain: allowed),
+              !stored.isExpired(now: now) else {
+            return
+        }
+        locked {
+            cached = stored
+            writeBackProblemStorage = nil
+        }
+    }
+
     /// Raw usage response, for diagnostics (`howmuchusage-probe claude --raw`).
     public func readRaw(now: Date = Date()) async throws -> Data {
         let credentials = try await self.credentials(reload: true)
@@ -317,6 +366,9 @@ public final class ClaudeProvider: @unchecked Sendable {
                 return (false, keychainAllowed)
             }
             lastRefreshAttempt = now
+            // A new attempt gets its own verdict; an old one must not be
+            // repeated for an unrelated failure.
+            lastRefreshFailure = nil
             return (true, keychainAllowed)
         }
         guard claimed else { throw locked { lastRefreshFailure } ?? ClaudeProviderError.tokenExpired }
@@ -327,6 +379,8 @@ public final class ClaudeProvider: @unchecked Sendable {
                 cached = stored.credentials
                 lastRefreshAttempt = nil
                 lastRefreshFailure = nil
+                // A valid stored login is all Claude Code needs.
+                writeBackProblemStorage = nil
             }
             return stored.credentials
         }
@@ -338,9 +392,21 @@ public final class ClaudeProvider: @unchecked Sendable {
         let response: ClaudeTokenRefresh.Response
         do {
             response = try await refresher.refresh(refreshToken: refreshToken, now: now)
-        } catch ClaudeProviderError.refreshRejected {
-            locked { lastRefreshFailure = .refreshRejected }
-            throw ClaudeProviderError.refreshRejected
+        } catch let error as ClaudeProviderError {
+            locked {
+                if case .network = error {
+                    // The request most likely never arrived (offline, or Wi-Fi
+                    // still coming back after wake), so the refresh token is
+                    // unspent: let the normal poll backoff retry instead of
+                    // locking renewal out for ten minutes.
+                    lastRefreshAttempt = nil
+                } else {
+                    // Repeat the real reason (rejected, slowed down, server
+                    // error) while the retry wait lasts.
+                    lastRefreshFailure = error
+                }
+            }
+            throw error
         }
 
         // Re-read right before writing: never overwrite a newer login.

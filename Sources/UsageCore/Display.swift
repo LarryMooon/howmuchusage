@@ -107,15 +107,14 @@ public enum UsageDisplay {
         )
     }
 
-    /// The two headline rows (session, weekly). Missing windows are skipped.
+    /// The headline rows (session and weekly, or the plan's own windows when
+    /// it has neither). Missing windows are skipped.
     public static func headlineLines(
         for snapshot: UsageSnapshot,
         freshness: Freshness,
         now: Date
     ) -> [DisplayLine] {
-        [snapshot.session, snapshot.weekly]
-            .compactMap { $0 }
-            .map { line(for: $0, freshness: freshness, now: now) }
+        snapshot.headlineWindows.map { line(for: $0, freshness: freshness, now: now) }
     }
 }
 

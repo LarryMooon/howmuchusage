@@ -174,6 +174,21 @@ public struct UsageSnapshot: Codable, Equatable, Sendable {
     public var session: UsageWindow? { window(.session) }
     public var weekly: UsageWindow? { window(.weekly) }
 
+    /// The rows drawn in the menu bar and at the top of the popover: session
+    /// and weekly when the plan has them. A plan with neither (Codex Free has
+    /// a single 30-day window) shows its own time windows instead of two
+    /// empty rows. Windows without a duration are internal codenames and are
+    /// never promoted.
+    public var headlineWindows: [UsageWindow] {
+        let standard = [session, weekly].compactMap { $0 }
+        if !standard.isEmpty { return standard }
+        let timed = windows.filter { window in
+            if case .other = window.kind { return window.durationMinutes != nil }
+            return false
+        }
+        return Array(timed.prefix(2))
+    }
+
     /// Windows other than the two headline rows.
     public var extraWindows: [UsageWindow] {
         windows.filter { $0.kind != .session && $0.kind != .weekly }
@@ -185,6 +200,31 @@ public struct UsageSnapshot: Codable, Equatable, Sendable {
         let lhs = windows.map { [$0.usedPercent, $0.resetsAt?.timeIntervalSince1970 ?? 0] }
         let rhs = other.windows.map { [$0.usedPercent, $0.resetsAt?.timeIntervalSince1970 ?? 0] }
         return lhs != rhs
+    }
+
+    /// What to show after `incoming` arrives while `previous` is on screen.
+    ///
+    /// The newest observation wins. What only an account query knows is kept
+    /// when a newer passive value (statusline, local log) takes over: plan,
+    /// account, credits, notes and windows the passive source never reports,
+    /// such as per-model weekly caps. Without that those rows vanish each
+    /// time Claude Code updates its statusline and return on the next poll.
+    /// A kept window still carries its own reset time, so it turns unknown
+    /// once that passes; the next account query replaces all of it.
+    public static func merged(previous: UsageSnapshot?, incoming: UsageSnapshot) -> UsageSnapshot {
+        guard let previous else { return incoming }
+        var merged = newest([previous, incoming]) ?? incoming
+        if merged.planName == nil { merged.planName = incoming.planName ?? previous.planName }
+        if merged.accountLabel == nil { merged.accountLabel = incoming.accountLabel ?? previous.accountLabel }
+        if merged.credits.isEmpty { merged.credits = incoming.credits.isEmpty ? previous.credits : incoming.credits }
+
+        if !merged.source.isActiveAccountQuery, previous.provider == incoming.provider {
+            // Only the snapshot on screen can hold more than the winner does.
+            let kinds = Set(merged.windows.map(\.kind))
+            merged.windows += previous.windows.filter { !kinds.contains($0.kind) }
+            if merged.notes.isEmpty { merged.notes = previous.notes }
+        }
+        return merged
     }
 
     /// All sources report server-side values, so the most recently observed

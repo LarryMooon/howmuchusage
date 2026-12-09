@@ -39,13 +39,20 @@ yet, so the script clears the download flag that would otherwise block the
 first launch.
 
 Manual download:
-[Howmuchusage-2.1.0-universal-macos.zip](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.1.0-universal-macos.zip)
-([SHA-256](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.1.0-universal-macos.zip.sha256)).
+[Howmuchusage-2.1.1-universal-macos.zip](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.1.1-universal-macos.zip)
+([SHA-256](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.1.1-universal-macos.zip.sha256)).
+A zip downloaded in a browser keeps the download flag, so macOS refuses the
+first launch ("Apple could not verify…"). After moving the app to
+`/Applications`, either run
+`xattr -dr com.apple.quarantine /Applications/Howmuchusage.app`, or try to
+open it once and then choose **Open Anyway** in System Settings › Privacy &
+Security.
 
 ## What it shows
 
 - **Menu bar**: two rows per service, `5h` session and `1w` weekly, with the
-  percent left and a thin battery bar. `CL` = Claude, `CX` = Codex.
+  percent left and a thin battery bar. `CL` = Claude, `CX` = Codex. A plan
+  without those windows shows the one it has instead (Codex Free: `30d`).
 - **Popover**, per service: plan, freshness and source, reset times, and
   - Claude per-model weekly caps (for example *Weekly · Fable*),
   - Claude cloud session credits (`$235.28 of $250 left · expires in …`),

@@ -224,7 +224,17 @@ final class StatusItemController: NSObject {
             }
             let session = snapshot.session.map { UsageDisplay.line(for: $0, freshness: freshness, now: now) }
             let weekly = snapshot.weekly.map { UsageDisplay.line(for: $0, freshness: freshness, now: now) }
-            return UsageStatusView.Block(tag: provider.shortTag, rows: [session, weekly])
+            if session != nil || weekly != nil {
+                return UsageStatusView.Block(tag: provider.shortTag, rows: [session, weekly])
+            }
+            // A plan without 5h/1w windows (Codex Free: one 30-day window)
+            // shows what it has; an unused row stays blank instead of `1w --`.
+            let lines = UsageDisplay.headlineLines(for: snapshot, freshness: freshness, now: now)
+            guard !lines.isEmpty else {
+                return UsageStatusView.Block(tag: provider.shortTag, rows: [nil, nil])
+            }
+            let rows: [DisplayLine?] = [lines[0], lines.count > 1 ? lines[1] : nil]
+            return UsageStatusView.Block(tag: provider.shortTag, rows: rows, placeholders: ["", ""])
         }
 
         let compact = isCompact
@@ -232,17 +242,27 @@ final class StatusItemController: NSObject {
         if statusItem.length != width { statusItem.length = width }
         statusView.compact = compact
         statusView.blocks = blocks
-        statusItem.button?.toolTip = tooltip()
+        let summary = tooltip()
+        statusItem.button?.toolTip = summary
+        // The item is drawn by hand, so without this VoiceOver has nothing to read.
+        statusItem.button?.setAccessibilityLabel("Howmuchusage. " + summary.replacingOccurrences(of: "\n", with: ". "))
     }
 
+    /// Same values the menu bar draws: a window whose reset has passed reads
+    /// "unknown" here too, never the percentage from before the reset.
     private func tooltip() -> String {
-        store.visibleProviders.map { provider in
+        let now = store.now
+        return store.visibleProviders.map { provider in
             let state = store.state(for: provider)
-            guard let snapshot = state.snapshot else { return "\(provider.displayName): not connected" }
-            let lines = [snapshot.session, snapshot.weekly].compactMap { $0 }
-                .map { "\($0.shortLabel) \($0.remainingPercent)% left" }
+            guard let snapshot = state.snapshot, let freshness = store.freshness(for: provider) else {
+                return "\(provider.displayName): not connected"
+            }
+            let lines = UsageDisplay.headlineLines(for: snapshot, freshness: freshness, now: now)
+                .map { line in
+                    line.remainingPercent.map { "\(line.label) \($0)% left" } ?? "\(line.label) unknown"
+                }
                 .joined(separator: ", ")
-            return "\(provider.displayName): \(lines) · \(UsageFormat.age(since: snapshot.observedAt, now: store.now))"
+            return "\(provider.displayName): \(lines) · \(UsageFormat.age(since: snapshot.observedAt, now: now))"
         }
         .joined(separator: "\n")
     }
@@ -254,8 +274,10 @@ final class StatusItemController: NSObject {
 final class UsageStatusView: NSView {
     struct Block: Equatable {
         let tag: String
-        /// Session row, weekly row. `nil` draws `--`.
+        /// Session row, weekly row. `nil` draws the placeholder with `--`.
         let rows: [DisplayLine?]
+        /// Labels for missing rows; an empty one leaves the row blank.
+        var placeholders: [String] = ["5h", "1w"]
     }
 
     static let tagWidth: CGFloat = 13
@@ -306,7 +328,9 @@ final class UsageStatusView: NSView {
 
         let rowsX = originX + Self.tagWidth
         for (index, line) in block.rows.prefix(2).enumerated() {
-            drawRow(line, placeholder: index == 0 ? "5h" : "1w", row: index, originX: rowsX)
+            let placeholder = index < block.placeholders.count ? block.placeholders[index] : ""
+            if line == nil, placeholder.isEmpty { continue }
+            drawRow(line, placeholder: placeholder, row: index, originX: rowsX)
         }
     }
 

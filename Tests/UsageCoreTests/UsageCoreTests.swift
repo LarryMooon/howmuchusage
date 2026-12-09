@@ -306,6 +306,104 @@ final class DisplayTests: XCTestCase {
         XCTAssertNil(UsageSnapshot.newest([nil]))
     }
 
+    /// The popover used to lose "Weekly · Fable" and the extra-usage note
+    /// whenever the statusline value was newer than the last account query.
+    func testNewerPassiveValueKeepsWhatOnlyTheAccountQueryKnows() {
+        let reset = now.addingTimeInterval(3_600)
+        let account = UsageSnapshot(
+            provider: .claude,
+            windows: [
+                UsageWindow(kind: .session, usedPercent: 40, resetsAt: reset),
+                UsageWindow(kind: .weekly, usedPercent: 60, resetsAt: reset),
+                UsageWindow(kind: .weeklyModel("Fable"), usedPercent: 97, resetsAt: reset)
+            ],
+            planName: "Max",
+            source: .claudeOAuth,
+            observedAt: now,
+            notes: ["Extra usage on"],
+            credits: [CreditBalance(name: "Cloud credits", limitDollars: 250, remainingDollars: 235, expiresAt: nil)]
+        )
+        let statusline = UsageSnapshot(
+            provider: .claude,
+            windows: [
+                UsageWindow(kind: .session, usedPercent: 42, resetsAt: reset),
+                UsageWindow(kind: .weekly, usedPercent: 61, resetsAt: reset)
+            ],
+            source: .claudeStatusline,
+            observedAt: now.addingTimeInterval(30)
+        )
+
+        let merged = UsageSnapshot.merged(previous: account, incoming: statusline)
+        XCTAssertEqual(merged.source, .claudeStatusline, "the newest observation still wins")
+        XCTAssertEqual(merged.session?.usedPercent, 42)
+        XCTAssertEqual(merged.weekly?.usedPercent, 61)
+        XCTAssertEqual(merged.window(.weeklyModel("Fable"))?.usedPercent, 97)
+        XCTAssertEqual(merged.windows.count, 3)
+        XCTAssertEqual(merged.planName, "Max")
+        XCTAssertEqual(merged.notes, ["Extra usage on"])
+        XCTAssertEqual(merged.credits.count, 1)
+
+        // A second statusline update keeps them as well.
+        var later = statusline
+        later.observedAt = now.addingTimeInterval(60)
+        later.windows[0].usedPercent = 43
+        let again = UsageSnapshot.merged(previous: merged, incoming: later)
+        XCTAssertEqual(again.session?.usedPercent, 43)
+        XCTAssertEqual(again.window(.weeklyModel("Fable"))?.usedPercent, 97)
+
+        // The next account query is the truth again, including what it dropped.
+        var fresh = account
+        fresh.observedAt = now.addingTimeInterval(90)
+        fresh.windows.removeLast()
+        fresh.notes = []
+        let replaced = UsageSnapshot.merged(previous: again, incoming: fresh)
+        XCTAssertEqual(replaced.windows.count, 2)
+        XCTAssertEqual(replaced.notes, [])
+
+        // An older passive value changes nothing; no previous value means incoming as is.
+        var stale = statusline
+        stale.observedAt = now.addingTimeInterval(-600)
+        XCTAssertEqual(UsageSnapshot.merged(previous: account, incoming: stale), account)
+        XCTAssertEqual(UsageSnapshot.merged(previous: nil, incoming: statusline), statusline)
+    }
+
+    /// Codex Free reports one 30-day window and no 5h/1w windows. The menu
+    /// bar used to draw `5h --` / `1w --` for it although the value was live.
+    func testPlanWithoutSessionOrWeeklyShowsItsOwnWindow() throws {
+        let data = Data(#"{"rateLimits":{"limitId":"codex","primary":{"usedPercent":15,"windowDurationMins":43200,"resetsAt":1802300000},"secondary":null,"planType":"free"}}"#.utf8)
+        let limits = try XCTUnwrap(JSONDecoder().decode(CodexRateLimitsResponseDTO.self, from: data).codexSnapshot)
+        let snapshot = CodexUsageMapper.snapshot(from: limits, account: nil, observedAt: now)
+        XCTAssertNil(snapshot.session)
+        XCTAssertNil(snapshot.weekly)
+
+        let lines = UsageDisplay.headlineLines(for: snapshot, freshness: .live, now: now)
+        XCTAssertEqual(lines.map(\.label), ["30d"])
+        XCTAssertEqual(lines.first?.remainingPercent, 85)
+        XCTAssertEqual(lines.first?.level, .good)
+
+        // Session and weekly keep their rows; other windows do not join them.
+        let reset = now.addingTimeInterval(3_600)
+        let usual = UsageSnapshot(
+            provider: .codex,
+            windows: [
+                UsageWindow(kind: .session, usedPercent: 10, resetsAt: reset, durationMinutes: 300),
+                UsageWindow(kind: .other("30d"), usedPercent: 15, resetsAt: reset, durationMinutes: 43_200)
+            ],
+            source: .codexAppServer,
+            observedAt: now
+        )
+        XCTAssertEqual(usual.headlineWindows.map(\.kind), [.session])
+
+        // Internal codenames carry no duration and never become headline rows.
+        let codename = UsageSnapshot(
+            provider: .claude,
+            windows: [UsageWindow(kind: .other("Nimbus Quill"), usedPercent: 5, resetsAt: nil)],
+            source: .claudeOAuth,
+            observedAt: now
+        )
+        XCTAssertTrue(codename.headlineWindows.isEmpty)
+    }
+
     func testUsageChangeDetectionIgnoresMetadata() {
         let windows = [UsageWindow(kind: .session, usedPercent: 10, resetsAt: now)]
         let a = UsageSnapshot(provider: .codex, windows: windows, planName: "Pro", source: .codexAppServer, observedAt: now)
