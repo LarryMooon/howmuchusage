@@ -1,8 +1,15 @@
 # Howmuchusage Release Notes
 
-## Unreleased
+## 2.1.1
 
-Found by the 2026-12-02 audit; not built or published yet.
+Fixes found by the 2026-12-02 audit, plus the Claude sign-in fixes shipped as
+2.1.0 rebuilds in November:
+
+- **Claude sign-in states are named.** A login Claude Code ended (blank
+  tokens) shows "sign in again" instead of "response was not understood",
+  each failure step has its own message, and a signed-out state is re-checked
+  every minute so a fresh `/login` shows up quickly. A 429 is retried once
+  with a rotated login before waiting.
 
 - **Fixed: Codex Free showed `5h --` / `1w --`.** A plan with only a 30-day
   window now shows that window (`30d`) in the menu bar and popover.

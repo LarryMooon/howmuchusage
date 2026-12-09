@@ -39,8 +39,8 @@ yet, so the script clears the download flag that would otherwise block the
 first launch.
 
 Manual download:
-[Howmuchusage-2.1.0-universal-macos.zip](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.1.0-universal-macos.zip)
-([SHA-256](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.1.0-universal-macos.zip.sha256)).
+[Howmuchusage-2.1.1-universal-macos.zip](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.1.1-universal-macos.zip)
+([SHA-256](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.1.1-universal-macos.zip.sha256)).
 A zip downloaded in a browser keeps the download flag, so macOS refuses the
 first launch ("Apple could not verify…"). After moving the app to
 `/Applications`, either run
