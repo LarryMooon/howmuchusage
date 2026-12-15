@@ -1,6 +1,6 @@
 # Howmuchusage Release Notes
 
-## Unreleased (installed locally as 2.1.2 build 7, not published)
+## 2.1.2
 
 - **Fixed: Claude numbers jumping up and down with many Claude Code
   sessions open.** An idle session redraws its statusline with the usage it
