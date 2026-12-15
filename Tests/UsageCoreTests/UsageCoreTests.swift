@@ -308,6 +308,57 @@ final class DisplayTests: XCTestCase {
 
     /// The popover used to lose "Weekly · Fable" and the extra-usage note
     /// whenever the statusline value was newer than the last account query.
+    /// 2026-12-15 15:57: an idle Claude Code session redrew its statusline
+    /// with 45% while the account was at 91% in the same window.
+    func testStalePassiveValueDoesNotReplaceANewerOne() {
+        let reset = now.addingTimeInterval(3_600)
+        let account = UsageSnapshot(
+            provider: .claude,
+            windows: [
+                UsageWindow(kind: .session, usedPercent: 91, resetsAt: reset.addingTimeInterval(0.528)),
+                UsageWindow(kind: .weekly, usedPercent: 60, resetsAt: reset.addingTimeInterval(86_400))
+            ],
+            source: .claudeOAuth,
+            observedAt: now
+        )
+        let staleSession = UsageSnapshot(
+            provider: .claude,
+            windows: [
+                UsageWindow(kind: .session, usedPercent: 45, resetsAt: reset),
+                UsageWindow(kind: .weekly, usedPercent: 53, resetsAt: reset.addingTimeInterval(86_400))
+            ],
+            source: .claudeStatusline,
+            observedAt: now.addingTimeInterval(60)
+        )
+        XCTAssertTrue(staleSession.isStale(comparedTo: account))
+        XCTAssertEqual(UsageSnapshot.merged(previous: account, incoming: staleSession), account)
+
+        // A value from the window before the last reset is stale too.
+        let previousWindow = UsageSnapshot(
+            provider: .claude,
+            windows: [UsageWindow(kind: .session, usedPercent: 99, resetsAt: reset.addingTimeInterval(-5 * 3_600))],
+            source: .claudeStatusline,
+            observedAt: now.addingTimeInterval(60)
+        )
+        XCTAssertEqual(UsageSnapshot.merged(previous: account, incoming: previousWindow), account)
+
+        // Higher in the same window, or the next window after a reset: real news.
+        var newer = staleSession
+        newer.windows = [UsageWindow(kind: .session, usedPercent: 93, resetsAt: reset)]
+        XCTAssertFalse(newer.isStale(comparedTo: account))
+        XCTAssertEqual(UsageSnapshot.merged(previous: account, incoming: newer).session?.usedPercent, 93)
+        var nextWindow = staleSession
+        nextWindow.windows = [UsageWindow(kind: .session, usedPercent: 2, resetsAt: reset.addingTimeInterval(5 * 3_600))]
+        XCTAssertEqual(UsageSnapshot.merged(previous: account, incoming: nextWindow).session?.usedPercent, 2)
+
+        // The account query is the server's answer and always wins, even lower
+        // (for example after signing in to another account).
+        var lowerAccount = account
+        lowerAccount.windows = [UsageWindow(kind: .session, usedPercent: 10, resetsAt: reset)]
+        lowerAccount.observedAt = now.addingTimeInterval(120)
+        XCTAssertEqual(UsageSnapshot.merged(previous: newer, incoming: lowerAccount).session?.usedPercent, 10)
+    }
+
     func testNewerPassiveValueKeepsWhatOnlyTheAccountQueryKnows() {
         let reset = now.addingTimeInterval(3_600)
         let account = UsageSnapshot(

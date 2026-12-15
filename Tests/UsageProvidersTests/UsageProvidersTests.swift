@@ -588,6 +588,32 @@ private extension URLRequest {
 }
 
 final class StatuslineBridgeTests: XCTestCase {
+    func testIdleSessionCannotOverwriteNewerValues() throws {
+        let root = try temporaryDirectory()
+        let bridge = StatuslineBridge(
+            supportDirectory: root.appendingPathComponent("support"),
+            claudeSettingsFile: root.appendingPathComponent("settings.json")
+        )
+        func statusline(_ session: Int, _ weekly: Int, resets: Int = 1_797_333_000) -> Data {
+            Data(#"{"rate_limits":{"five_hour":{"used_percentage":\#(session),"resets_at":\#(resets)},"seven_day":{"used_percentage":\#(weekly),"resets_at":1797516000}}}"#.utf8)
+        }
+        func stored() throws -> UsageSnapshot {
+            try XCTUnwrap(ClaudeStatuslineParser.snapshot(fromBridgeFile: Data(contentsOf: bridge.bridgeFile)))
+        }
+        let t = Date(timeIntervalSince1970: 1_797_332_000)
+
+        _ = bridge.runBridge(input: statusline(90, 59), now: t)
+        _ = bridge.runBridge(input: statusline(45, 53), now: t.addingTimeInterval(38))
+        XCTAssertEqual(try stored().session?.usedPercent, 90, "an idle session's old value is dropped")
+        XCTAssertEqual(try stored().observedAt, t, "and does not refresh the time")
+
+        _ = bridge.runBridge(input: statusline(91, 60), now: t.addingTimeInterval(60))
+        XCTAssertEqual(try stored().session?.usedPercent, 91)
+
+        _ = bridge.runBridge(input: statusline(3, 60, resets: 1_797_351_000), now: t.addingTimeInterval(1_200))
+        XCTAssertEqual(try stored().session?.usedPercent, 3, "a new window after the reset is accepted")
+    }
+
     func testInstallChainsPreviousCommandAndUninstallRestores() throws {
         let root = try temporaryDirectory()
         let settingsFile = root.appendingPathComponent("claude/settings.json")

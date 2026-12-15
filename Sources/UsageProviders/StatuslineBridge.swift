@@ -1,4 +1,5 @@
 import Foundation
+import os
 import UsageCore
 
 /// Optional Claude Code statusline integration (officially documented input).
@@ -118,8 +119,16 @@ public struct StatuslineBridge: Sendable {
         let limits = ClaudeStatuslineParser.rateLimits(fromStatuslineInput: input)
         if let limits {
             let existing = try? Data(contentsOf: bridgeFile)
-            // Unchanged values keep their older timestamp: never overclaim freshness.
-            if !ClaudeStatuslineParser.bridgeFile(existing, hasSameRateLimitsAs: limits),
+            // Unchanged values keep their older timestamp: never overclaim
+            // freshness. With several Claude Code sessions open, an idle one
+            // redraws with its old values; those must not replace newer ones.
+            let stale = ClaudeStatuslineParser.isStale(limits, comparedToBridgeFile: existing, now: now)
+            if stale {
+                Logger(subsystem: "com.larrymoon.howmuchusage", category: "statusline")
+                    .notice("ignored an older value from an idle Claude Code session")
+            }
+            if !stale,
+               !ClaudeStatuslineParser.bridgeFile(existing, hasSameRateLimitsAs: limits),
                let data = try? ClaudeStatuslineParser.bridgeFileData(rateLimits: limits, observedAt: now) {
                 try? FileManager.default.createDirectory(at: supportDirectory, withIntermediateDirectories: true)
                 try? data.write(to: bridgeFile, options: .atomic)

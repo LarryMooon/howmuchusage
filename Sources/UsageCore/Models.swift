@@ -213,6 +213,8 @@ public struct UsageSnapshot: Codable, Equatable, Sendable {
     /// once that passes; the next account query replaces all of it.
     public static func merged(previous: UsageSnapshot?, incoming: UsageSnapshot) -> UsageSnapshot {
         guard let previous else { return incoming }
+        // A passive value can be old news stamped as new (see isStale).
+        if incoming.isStale(comparedTo: previous) { return previous }
         var merged = newest([previous, incoming]) ?? incoming
         if merged.planName == nil { merged.planName = incoming.planName ?? previous.planName }
         if merged.accountLabel == nil { merged.accountLabel = incoming.accountLabel ?? previous.accountLabel }
@@ -225,6 +227,36 @@ public struct UsageSnapshot: Codable, Equatable, Sendable {
             if merged.notes.isEmpty { merged.notes = previous.notes }
         }
         return merged
+    }
+
+    /// Two reset times this close belong to the same quota window. Server
+    /// times differ slightly by source (whole seconds vs. microseconds), and
+    /// a new window resets at least five hours after the one before it.
+    public static let sameWindowTolerance: TimeInterval = 3_600
+
+    /// True when this passive value (statusline, local log) is older news
+    /// than `reference`, although it may carry a newer time.
+    ///
+    /// Claude Code passes each session's last-known `rate_limits` to the
+    /// statusline, and the bridge stamps them with the time of writing. An
+    /// idle session that redraws its statusline therefore reports an old
+    /// value as "just observed". Within one window usage never goes down
+    /// (7,670 `/usage` samples over six days: no drop outside a reset), so a lower
+    /// value for the same window, or a value for an older window, is stale.
+    /// Account queries are never judged stale: they are the server's answer.
+    public func isStale(comparedTo reference: UsageSnapshot) -> Bool {
+        guard !source.isActiveAccountQuery, provider == reference.provider else { return false }
+        for window in windows {
+            guard let resets = window.resetsAt,
+                  let known = reference.windows.first(where: { $0.kind == window.kind }),
+                  let knownResets = known.resetsAt else { continue }
+            let shift = resets.timeIntervalSince(knownResets)
+            if shift < -Self.sameWindowTolerance { return true }
+            if abs(shift) <= Self.sameWindowTolerance, window.usedPercent < known.usedPercent - 0.5 {
+                return true
+            }
+        }
+        return false
     }
 
     /// All sources report server-side values, so the most recently observed

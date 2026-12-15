@@ -1,5 +1,14 @@
 # Howmuchusage Release Notes
 
+## 2.1.2
+
+- **Fixed: Claude numbers jumping up and down with many Claude Code
+  sessions open.** An idle session redraws its statusline with the usage it
+  last saw, and that old value was taken as the newest. A statusline value
+  lower than the known one in the same window, or from an older window, is
+  now ignored (logged as "ignored an older value from an idle Claude Code
+  session"). Account values are always accepted.
+
 ## 2.1.1
 
 Fixes found by the 2026-12-02 audit, plus the Claude sign-in fixes shipped as
