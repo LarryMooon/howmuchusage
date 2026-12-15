@@ -369,6 +369,18 @@ public enum ClaudeStatuslineParser {
         return NSDictionary(dictionary: stored).isEqual(to: limits)
     }
 
+    /// True when `limits` from a statusline call are older than what the
+    /// bridge file already holds (see `UsageSnapshot.isStale`).
+    public static func isStale(_ limits: [String: Any], comparedToBridgeFile existing: Data?, now: Date) -> Bool {
+        guard let existing,
+              let stored = snapshot(fromBridgeFile: existing),
+              let incomingData = try? bridgeFileData(rateLimits: limits, observedAt: now),
+              let incoming = snapshot(fromBridgeFile: incomingData) else {
+            return false
+        }
+        return incoming.isStale(comparedTo: stored)
+    }
+
     public static func snapshot(fromBridgeFile data: Data) -> UsageSnapshot? {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let observed = JSONValue.double(object["observed_at"]),

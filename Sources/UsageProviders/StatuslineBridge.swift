@@ -118,8 +118,11 @@ public struct StatuslineBridge: Sendable {
         let limits = ClaudeStatuslineParser.rateLimits(fromStatuslineInput: input)
         if let limits {
             let existing = try? Data(contentsOf: bridgeFile)
-            // Unchanged values keep their older timestamp: never overclaim freshness.
+            // Unchanged values keep their older timestamp: never overclaim
+            // freshness. With several Claude Code sessions open, an idle one
+            // redraws with its old values; those must not replace newer ones.
             if !ClaudeStatuslineParser.bridgeFile(existing, hasSameRateLimitsAs: limits),
+               !ClaudeStatuslineParser.isStale(limits, comparedToBridgeFile: existing, now: now),
                let data = try? ClaudeStatuslineParser.bridgeFileData(rateLimits: limits, observedAt: now) {
                 try? FileManager.default.createDirectory(at: supportDirectory, withIntermediateDirectories: true)
                 try? data.write(to: bridgeFile, options: .atomic)
