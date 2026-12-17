@@ -2,3 +2,4 @@
 dist/
 .omx/
 .DS_Store
+docs/activity-sample.js

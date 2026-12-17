@@ -1,0 +1,254 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>픽셀 친구들 · Howmuchusage</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#faf9f5;color:#232725;font:14px/1.5 -apple-system,BlinkMacSystemFont,sans-serif;word-break:keep-all}
+main{width:min(1050px,94%);margin:26px auto 60px}header,.row,nav,.group{display:flex;align-items:center;justify-content:space-between;gap:7px}header{font-size:13px;font-weight:700}a{color:inherit;text-underline-offset:4px}
+h1{font-size:clamp(26px,4vw,40px);letter-spacing:-.055em;margin:23px 0 3px}h2{font-size:17px;letter-spacing:-.03em;margin:30px 0 8px}p{margin:0;color:#5b625e}
+button,select,input{font:inherit;color:inherit;cursor:pointer}button{border:0;background:transparent;border-radius:8px;padding:6px 10px}button:hover{background:#8882}button:focus-visible,select:focus-visible{outline:3px solid #527fde}
+nav{margin:18px 0 12px;flex-wrap:wrap;font-size:13px;justify-content:flex-start}.group{background:#ebece6;padding:3px;border-radius:11px;gap:1px;flex-wrap:wrap}.group>span{padding:0 8px;color:#5b625e;font-size:12px}
+button[aria-pressed=true]{background:white;box-shadow:0 1px 4px #0002;font-weight:700}.dark{font-weight:650;background:#24362e;color:white;padding:8px 12px}.dark:hover{background:#385244}
+canvas{image-rendering:pixelated;image-rendering:crisp-edges;display:block}
+.stage{background:#f6ead7;border-radius:18px;padding:22px 16px 14px;border:1px solid #e6dcc9}.stage canvas{width:100%;max-width:720px;margin:0 auto}
+#caption{text-align:center;font-size:13px;margin-top:8px;color:#5b625e;min-height:20px}
+.bar{display:flex;align-items:center;justify-content:flex-end;gap:14px;height:30px;padding:0 14px;border-radius:9px;background:#2b3438;color:#eef2f2;font-size:12px;margin-top:12px}
+.light .bar{background:#e6e9e9;color:#253438}.bar .fake{opacity:.55;letter-spacing:.1em}.pair{display:flex;align-items:center;gap:5px;padding:2px 4px;border-radius:5px}.pair:hover{background:#fff2}
+.digits{display:grid;text-align:right;font-size:8px;line-height:10px;font-variant-numeric:tabular-nums;width:22px}
+.panel{display:grid;grid-template-columns:1fr 1fr;gap:14px}.card{background:white;border:1px solid #dfdfd7;border-radius:16px;padding:14px 16px}
+.card b{font-size:15px}.card p{font-size:13px;margin-top:3px}.card .group{margin-top:10px;width:max-content}
+#strip{width:100%;height:46px;margin-top:10px;background:#f3f2ec;border-radius:8px}#replayNote{font-size:12px;margin-top:6px}
+#gallery{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}.pal{background:white;border:1px solid #dfdfd7;border-radius:16px;overflow:hidden}.pal canvas{width:100%;background:var(--bg)}
+.pal div{padding:10px 12px 12px}.pal b{font-size:15px}.pal p{font-size:12px;margin:3px 0 8px;min-height:36px}.pal .row button{font-size:12px;padding:4px 8px;background:#f1f1ec}.pal .row button[aria-pressed=true]{background:#24362e;color:white;box-shadow:none}
+ul{padding-left:18px}li{margin:6px 0;color:#454b47}code{font:12px ui-monospace,monospace;background:#eeede6;padding:1px 4px;border-radius:4px}
+dialog{border:none;border-radius:18px;box-shadow:0 20px 70px #0003;width:min(330px,94%);padding:16px;color:inherit}dialog::backdrop{background:#18251c42;backdrop-filter:blur(4px)}
+dialog section{padding:10px 0;border-top:1px solid #ddd;margin-top:8px}dialog .row{font-size:13px;margin:4px 0}dialog strong{margin-left:auto;min-width:58px;text-align:right;font-variant-numeric:tabular-nums}dialog time{min-width:66px;text-align:right;color:#666}
+dialog select{border:1px solid #ccc;border-radius:7px;padding:3px 6px;background:white}dialog label.row{padding:5px 0}
+@media(max-width:820px){#gallery{grid-template-columns:1fr 1fr}.panel{grid-template-columns:1fr}}
+@media(max-width:480px){#gallery{grid-template-columns:1fr}main{width:92%}}
+</style>
+<main>
+<header>Howmuchusage　/　03 <span><a href="tiny-tails.html">02 꼬리 시안</a>　<a href="menu-friends.html">01 시안</a></span></header>
+<h1>픽셀 친구들</h1>
+<p>캐릭터 몸이 곧 잔량계예요. 위 줄은 5시간, 아래 줄은 주간. 일하는 동안엔 뛰고, 쉬는 동안엔 숨만 쉬어요.</p>
+
+<nav><div class="group" id="states"></div><div class="group" id="opts"></div></nav>
+<div class="stage"><canvas id="stage" width="640" height="160" aria-label="확대한 두 친구"></canvas><div id="caption" aria-live="polite"></div></div>
+<div class="bar" aria-label="메뉴바 실제 크기 미리보기"><span class="fake">◐ ᯤ ▮▮</span><button class="pair" id="pairBtn" aria-label="사용량 상세 열기"><canvas id="mini" aria-hidden="true"></canvas><span id="digits"></span></button><span class="fake">12:40</span></div>
+<p style="font-size:12px;margin-top:6px">↑ 메뉴바 1× 크기(두 친구 합쳐 <span id="width"></span>). 누르면 정확한 숫자와 설정이 열려요.</p>
+
+<h2>얼마나 바쁜지 따라 움직여요</h2>
+<div class="panel">
+ <div class="card"><b>직접 바꿔 보기</b><p>쉬는 중엔 숨쉬기와 눈 깜빡임만, 일하는 중엔 걷고, 바쁠 땐 달려요. 한도가 막힌 친구는 활동과 상관없이 자요.</p><div id="actCl"></div><div id="actCx"></div></div>
+ <div class="card"><div class="row"><b>이 Mac의 실제 활동 재생</b><button class="dark" id="replayBtn">▶ 재생</button></div><p>Codex와 Claude Code가 남긴 분당 출력 토큰 수로 움직임을 정해요. 쉬는 구간은 줄여서 보여줘요.</p><canvas id="strip" width="600" height="46" aria-label="분당 활동 그래프"></canvas><div id="replayNote"></div></div>
+</div>
+
+<h2>둘이 같이 놀아요</h2>
+<nav style="margin-top:0"><div class="group" id="scenes"></div><span style="font-size:12px;color:#5b625e">평소엔 30~60초마다 가끔. 둘 다 깨어 있을 때만.</span></nav>
+
+<h2>친구 고르기</h2>
+<p style="margin-bottom:12px">색은 서비스(살구색 Claude, 하늘색 Codex), 모양은 마음대로. 설정에서도 바꿀 수 있어요.</p>
+<div id="gallery"></div>
+
+<h2>앱에 넣을 때</h2>
+<ul>
+ <li><b>활동 신호</b>: Codex는 <code>~/.codex/sessions</code>의 누적 <code>output_tokens</code> 증가분, Claude Code는 <code>~/.claude/projects</code>의 응답별 <code>output_tokens</code>(같은 응답 중복 제거). 앱은 이미 두 폴더의 변경 시각을 보고 있어서, 같은 자리에서 최근 1~3분 합계만 더 읽으면 돼요. 내용은 읽지 않아요.</li>
+ <li><b>한계</b>: 이 Mac에서 쓴 것만 보여요(웹·폰 사용은 잔량엔 반영되지만 움직임엔 안 보임). 기록이 조금 늦게 들어오고, Claude Code는 같은 응답을 여러 번 적어서 중복 제거가 필요해요.</li>
+ <li><b>비용</b>: 쉬는 중엔 0.65초마다 1프레임, 바쁠 땐 0.11초마다. 메뉴바가 가려졌거나 '움직임 줄이기'면 멈춤. 실제 CPU 사용량은 구현 후 확인.</li>
+ <li><b>판정 우선순위</b>: 갱신 대기(회색 ?) → 한도 소진(잠) → 부족(땀방울) → 활동량(숨쉬기/걷기/달리기).</li>
+</ul>
+<p style="font-size:12px;margin-top:10px">예시 데이터 · 실제 활동은 <code>python3 Scripts/activity-sample.py</code>가 만든 <code>docs/activity-sample.js</code>(git 제외)를 읽어요.</p>
+<dialog id="pop"></dialog>
+</main>
+<script src="activity-sample.js" onerror="window.ACTIVITY=null"></script>
+<script>
+const $=id=>document.getElementById(id)
+const W=38,H=20,GAP=4,PW=W*2+GAP
+const INK='#272842',CREAM='#fff4d7',ROSE='#f38787',GOLD='#ffcb53',DUST='#c9bfae'
+const PAL={claude:{main:'#ff9c52',shade:'#e0702f',empty:'#5a3a2e',notch:'#80594a',light:'#ffe0bd'},codex:{main:'#5cbcf7',shade:'#2f86d0',empty:'#26374f',notch:'#46607f',light:'#d9f1ff'},wait:{main:'#aab1b1',shade:'#8b9292',empty:'#5f6565',notch:'#5f6565',light:'#d5d9d9'}}
+const ANIMALS={fox:{name:'여우',face:'right',desc:'두 꼬리가 잔량이에요. 바쁠수록 꼬리가 크게 흔들려요.',bg:'#f9e6d3'},cat:{name:'길쭉 고양이',face:'left',desc:'몸통의 두 줄무늬가 잔량. 걸을 때 꼬리 끝이 까딱여요.',bg:'#e5ecd9'},whale:{name:'고래',face:'left',desc:'등에서 뿜는 두 물줄기가 잔량. 바쁠 땐 꼬리를 세게 쳐요.',bg:'#dbeef5'},snail:{name:'달팽이',face:'left',desc:'바깥 고리 5시간, 안쪽 고리 주간. 가장 작고 느긋해요.',bg:'#ebe5f4'}}
+const STATES=[['평소',[[78,42],[64,87]]],['부족',[[8,4],[36,9]]],['주간 소진',[[-1,0],[64,87]]],['세션 소진',[[0,42],[64,87]]],['갱신 대기',[[-2,-2],[64,87]]]]
+const LEVELS=['쉬는 중','일하는 중','바쁨'],TICK=[650,200,110]
+const SCENES={boop:['코 맞대기',2800],ball:['공놀이',3900],race:['나란히 달리기',3200]}
+const RESETS={claude:['18:40','금 19:00'],codex:['21:48','수 23:32']}
+let cfg={animal:{claude:'fox',codex:'cat'},state:0,act:{claude:0,codex:0},nums:false,light:false,still:matchMedia('(prefers-reduced-motion: reduce)').matches}
+try{Object.assign(cfg.animal,JSON.parse(localStorage.getItem('pals-animals')||'{}'))}catch(e){}
+const anim={claude:{f:0,t:0,blinkAt:0},codex:{f:0,t:0,blinkAt:0}}
+let scene=null,replay=null,nextScene=performance.now()+20000
+
+// ---------- pixel helpers ----------
+function pen(ctx,s,ox,oy,mir){return(x,y,w,h,c)=>{if(!c||w<=0||h<=0)return;const X=mir?W-x-w:x;ctx.fillStyle=c;ctx.fillRect((ox+X)*s,(oy+y)*s,w*s,h*s)}}
+function box(px,x,y,w,h,fill){px(x+1,y,w-2,h,INK);px(x,y+1,w,h-2,INK);px(x+1,y+1,w-2,h-2,fill)}
+// A silhouette from [y, x0, x1] rows, outlined one pixel all round.
+function blob(px,rows,fill){rows.forEach(([y,a,b])=>px(a-1,y-1,b-a+3,3,INK));rows.forEach(([y,a,b])=>px(a,y,b-a+1,1,fill))}
+function gaugeColor(n,p){return n<=5?'#e5484d':n<=10?'#f0a020':p.main}
+// Readability rules shared by every gauge: solid fill with a top highlight,
+// a bright cap on the leading edge, a darker empty part with a faint halfway
+// notch, so "more or less than half" reads even at menu bar size.
+function cell(px,x,y,h,i,len,filled,c,p){const on=i<filled
+ if(!on){px(x,y,1,h,p.empty);if(i==Math.floor(len/2))px(x,y,1,h,p.notch);return}
+ const cap=i==filled-1&&filled<len&&c==p.main
+ px(x,y,1,h,cap?p.light:c);if(!cap)px(x,y,1,1,p.light)}
+// A horizontal gauge that grows away from the body: x is the body end, dir the growth direction.
+function gauge(px,x,y,len,h,n,dir,p,wave){const filled=n<0?0:Math.max(n>0?1:0,Math.round(len*n/100)),c=gaugeColor(n,p)
+ for(let i=0;i<=len;i++){const cx=x+dir*i,dy=wave?wave(i,len):0
+  if(i==len){px(cx,y+dy,1,h,INK);continue}
+  px(cx,y-1+dy,1,h+2,INK);cell(px,cx,y+dy,h,i,len,filled,c,p)}}
+function eyes(px,t,a,b,y){if(t.sleep||t.blink){px(a-1,y+1,2,1,INK);px(b,y+1,2,1,INK)}else if(t.wait){px(a,y+1,1,1,INK);px(b,y+1,1,1,INK)}else{px(a,y,1,2,INK);px(b,y,1,2,INK)}}
+function legs(px,t,xs,y,p){const run=t.lvl>0&&!t.sleep&&!t.wait,f=t.f%4
+ xs.forEach((x,k)=>{const lift=run&&((k%2==0&&f==0)||(k%2==1&&f==2)),dx=lift?(t.lvl==2?1:0):0,dy=lift?-1:0
+  px(x+dx,y+dy,2,1,p.shade);px(x+dx,y+1+dy,2,1,INK)})}
+function zzz(px,x,y,f){const k=f%3;px(x,y-k,3,1,'#8f9bd0');px(x+1,y+1-k,1,1,'#8f9bd0');px(x,y+2-k,3,1,'#8f9bd0')}
+function quest(px,x,y){px(x,y,3,1,'#7d8585');px(x+2,y+1,1,1,'#7d8585');px(x+1,y+2,1,1,'#7d8585');px(x+1,y+4,1,1,'#7d8585')}
+function sweat(px,x,y){px(x,y,1,1,'#bfe6ff');px(x,y+1,1,1,'#7cc7f2')}
+
+// ---------- sprites (drawn in a 38×20 grid, in their natural facing) ----------
+const SPRITES={
+fox(px,t,p){const[a,b]=t.g
+ const wave=(ph)=>(i,len)=>{if(t.sleep||t.wait)return 0;if(!t.lvl)return t.f%2&&i>len-4?-1:0;if(i<4)return 0;return Math.round(Math.sin(t.f*Math.PI/2+i*.5+ph)*(t.lvl==2?1.4:.8))}
+ gauge(px,20,5,17,3,a,-1,p,wave(0));gauge(px,20,10,17,3,b,-1,p,wave(1.6))
+ box(px,19,7,9,8,p.main);px(21,12,5,2,CREAM)
+ legs(px,t,[20,23,28,31],15,p)
+ box(px,26,4,11,10,p.main)
+ px(27,1,1,3,INK);px(28,2,1,2,INK);px(29,3,1,1,INK);px(28,3,1,1,p.shade);px(35,1,1,3,INK);px(34,2,1,2,INK);px(33,3,1,1,INK);px(34,3,1,1,p.shade)
+ eyes(px,t,29,33,7);px(28,10,1,1,ROSE);px(34,10,1,1,ROSE);px(30,10,3,3,CREAM);px(31,10,1,1,INK)
+ if(t.lvl==2&&!t.sleep&&t.f%2)px(15,16,2,1,DUST)
+ if(t.low)sweat(px,37,5);if(t.sleep)zzz(px,33,0,t.f);if(t.wait)quest(px,22,0)},
+cat(px,t,p){const[a,b]=t.g
+ box(px,9,6,26,9,p.main)
+ gauge(px,11,8,21,2,a,1,p);gauge(px,11,11,21,2,b,1,p)
+ const tip=t.lvl&&!t.sleep&&!t.wait?(t.f%2):0
+ box(px,33,3,3,6,p.main);box(px,34+tip,1,3,4,p.main)
+ legs(px,t,[11,15,27,31],15,p)
+ box(px,1,4,10,10,p.main)
+ px(2,1,1,3,INK);px(3,2,1,2,INK);px(4,3,1,1,INK);px(3,3,1,1,p.shade);px(9,1,1,3,INK);px(8,2,1,2,INK);px(7,3,1,1,INK);px(8,3,1,1,p.shade)
+ px(5,5,1,1,p.shade);px(4,6,1,1,p.shade);px(6,6,1,1,p.shade)
+ eyes(px,t,3,7,8);px(2,10,1,1,ROSE);px(8,10,1,1,ROSE);px(4,10,3,2,CREAM);px(5,10,1,1,INK)
+ if(t.lvl==2&&!t.sleep&&t.f%2)px(36,16,2,1,DUST)
+ if(t.low)sweat(px,0,4);if(t.sleep)zzz(px,4,0,t.f);if(t.wait)quest(px,16,1)},
+whale(px,t,p){const[a,b]=t.g,move=t.lvl&&!t.sleep&&!t.wait
+ const fy=move?[0,-1,0,1][t.f%4]*(t.lvl==2?2:1):(t.f%2&&!t.sleep?-1:0)
+ // fountain: a short stem from the blowhole that splits into two arching streams
+ blob(px,[[4,9,10],[5,9,10],[6,9,10],[7,9,10]],p.light)
+ const arc=(lift,fall)=>(i,len)=>{const u=i/len;return Math.round(-lift*4*u*(1-u)+fall*u)+(move&&i>len-3?((t.f+i)%2?-1:0):0)}
+ const stream=(y,len,n,lift,fall)=>{const w=arc(lift,fall),filled=n<0?0:Math.round(len*n/100)
+  gauge(px,11,y,len,2,n,1,p,w)
+  // water shimmer travels along the filled part; drops fall from the tip
+  for(let i=0;i<filled-1;i++)if((i+(t.sleep?0:t.f))%4==0)px(11+i,y+1+w(i,len),1,1,'#ffffff')
+  const tx=11+len,ty=y+w(len,len)+2,k=t.sleep||t.wait?-1:t.f%3
+  if(filled>0&&k>=0){px(tx+(k>0?1:0),ty+k,1,1,p.light);if(k==2)px(tx-2,ty+1,1,1,p.light)}}
+ stream(2,21,a,1.6,0);stream(6,14,b,1,0)
+ // tail stock and a raised fluke that beats while swimming
+ blob(px,[[10,27,30],[11,27,31],[12,27,31],[13,26,30]],p.main)
+ blob(px,[[6+fy,30,31],[6+fy,35,36],[7+fy,30,32],[7+fy,34,36],[8+fy,31,35],[9+fy,32,34]],p.main)
+ blob(px,[[8,5,17],[9,3,21],[10,2,24],[11,1,27],[12,1,27],[13,1,27],[14,1,27],[15,2,26],[16,3,23],[17,6,19]],p.main)
+ px(4,15,19,1,CREAM);px(6,16,15,1,CREAM)
+ eyes(px,t,6,6,10);px(7,13,1,1,ROSE);px(2,13,3,1,INK);px(9,8,2,1,INK)
+ if(t.low)sweat(px,1,7);if(t.sleep)zzz(px,4,3,t.f);if(t.wait)quest(px,17,3)},
+snail(px,t,p){const[a,b]=t.g,move=t.lvl&&!t.sleep&&!t.wait,bob=move&&t.f%2?-1:0,wig=move?(t.f%2):0
+ box(px,1,14,33,4,p.light);if(move)px(4+(t.f%4)*7,16,3,1,p.main)
+ box(px,1,8,7,8,p.main);px(5,12,1,1,ROSE);px(2,13,2,1,INK)
+ px(2,4,1,4,INK);px(6,4,1,4,INK);box(px,0-wig,0,4,4,p.main);box(px,5+wig,0,4,4,p.main)
+ if(t.sleep||t.blink){px(1-wig,2,2,1,INK);px(6+wig,2,2,1,INK)}else{px(1-wig,1,1,2,INK);px(6+wig,1,1,2,INK)}
+ // Outer ring = 5 hours, inner pie = week: two shapes, one shared start line at 12 o'clock.
+ const part=(n,fr,edge)=>{if(n<=0||fr>=n/100)return fr<.5&&fr>.47?p.notch:p.empty;return n>10&&fr>n/100-edge?p.light:gaugeColor(n,p)}
+ for(let y=0;y<18;y++)for(let x=11;x<30;x++){const dx=x+.5-20,dy=y+.5-8,d=Math.hypot(dx,dy),fr=((Math.atan2(dx,-dy)+2*Math.PI)%(2*Math.PI))/(2*Math.PI)
+  let c=null
+  if(d<=8.3&&d>7.3)c=INK
+  else if(d>4.6&&d<=7.3)c=part(a,fr,.05)
+  else if(d>3.7&&d<=4.6)c=INK
+  else if(d<=3.7)c=part(b,fr,.09)
+  if(c&&dx>-.6&&dx<0&&dy<0&&d<=7.3)c=INK
+  if(c)px(x,y+bob,1,1,c)}
+ px(19,7+bob,2,2,INK)
+ if(move&&t.lvl==2&&t.f%2)px(34,17,2,1,DUST)
+ if(t.low)sweat(px,9,8);if(t.sleep)zzz(px,10,4,t.f);if(t.wait)quest(px,9,3)}}
+
+// ---------- state ----------
+function friend(who,now,override){const[a,b]=STATES[cfg.state][1][who=='claude'?0:1],wait=a==-2,sleep=!wait&&(a<=0||b<=0)
+ const st=anim[who],lvl=override??cfg.act[who]
+ return{who,f:cfg.still?0:st.f,lvl:cfg.still?0:lvl,sleep,wait,low:!sleep&&!wait&&Math.min(a,b)<=10,blink:!cfg.still&&now<st.blinkAt+140,g:wait?[0,0]:[a,b],p:wait?PAL.wait:PAL[who]}}
+function drawPair(ctx,s,now){ctx.clearRect(0,0,PW*s,H*s)
+ const sc=scene&&!cfg.still?scene:null,u=sc?(now-sc.start)/SCENES[sc.type][1]:0
+ let shift=0,ball=null,heart=false,jump=[0,0],over=null
+ if(sc&&sc.type=='boop'){shift=Math.round((u<.3?u/.3:u<.72?1:Math.max(0,(1-u)/.28))*3);heart=u>.32&&u<.75;over=u<.3||u>.72?1:0}
+ if(sc&&sc.type=='race')over=2
+ if(sc&&sc.type=='ball'){const k=Math.min(2,Math.floor(u*3)),v=u*3-k,left=k%2==0,x=left?32+13*v:45-13*v;ball=[Math.round(x),Math.round(8-7*Math.sin(Math.PI*v))];if(v>.9)jump[left?1:0]=-1}
+ ;['claude','codex'].forEach((who,slot)=>{const t=friend(who,now,over),kind=cfg.animal[who],mir=(slot==0)==(ANIMALS[kind].face=='left')
+  const ox=slot?W+GAP-shift:shift,oy=(t.lvl>0&&!t.sleep&&!t.wait&&t.f%2&&kind!='snail'?-1:0)+jump[slot]
+  SPRITES[kind](pen(ctx,s,ox,oy,mir),t,t.p)})
+ const px=pen(ctx,s,0,0,false)
+ if(ball){px(ball[0],ball[1],2,2,GOLD);px(ball[0],ball[1]+1,1,1,'#e0a020')}
+ if(heart){const hx=PW/2-2,hy=0;[[1,0,1],[3,0,1],[0,1,5],[1,2,3],[2,3,1]].forEach(([x,y,w])=>px(hx+x,hy+y,w,1,ROSE))}}
+function drawSolo(ctx,s,kind,now){ctx.clearRect(0,0,PW*s,H*s);['claude','codex'].forEach((who,slot)=>{const st=anim[who],t={who,f:cfg.still?0:st.f,lvl:0,sleep:false,wait:false,low:false,blink:false,g:[78,42],p:PAL[who]}
+ SPRITES[kind](pen(ctx,s,slot?W+GAP:0,0,(slot==0)==(ANIMALS[kind].face=='left')),t,t.p)})}
+
+// ---------- UI ----------
+const val=n=>n==-1?'잠':n==-2?'—':n+'%'
+function btn(label,on,fn){return'<button aria-pressed="'+on+'" onclick="'+fn+';ui()">'+label+'</button>'}
+function ui(){document.body.className=cfg.light?'light':''
+ $('states').innerHTML=STATES.map((s,k)=>btn(s[0],cfg.state==k,'cfg.state='+k)).join('')
+ $('opts').innerHTML=btn('숫자 표시',cfg.nums,'cfg.nums=!cfg.nums')+btn('밝은 바',cfg.light,'cfg.light=!cfg.light')+btn('움직임 줄이기',cfg.still,'cfg.still=!cfg.still')
+ ;['claude','codex'].forEach(w=>{$(w=='claude'?'actCl':'actCx').innerHTML='<div class="group"><span>'+(w=='claude'?'Claude':'Codex')+'</span>'+LEVELS.map((l,k)=>btn(l,cfg.act[w]==k&&!replay,'stopReplay();cfg.act.'+w+'='+k)).join('')+'</div>'})
+ $('scenes').innerHTML=Object.entries(SCENES).map(([k,v])=>'<button class="dark" style="margin-right:6px" onclick="play(\''+k+'\')">'+v[0]+'</button>').join('')
+ $('gallery').innerHTML=Object.entries(ANIMALS).map(([k,a])=>'<div class="pal" style="--bg:'+a.bg+'"><canvas data-kind="'+k+'" width="'+PW*4+'" height="'+H*4+'"></canvas><div><b>'+a.name+'</b><p>'+a.desc+'</p><div class="row">'+['claude','codex'].map(w=>'<button aria-pressed="'+(cfg.animal[w]==k)+'" onclick="pick(\''+w+'\',\''+k+'\')">'+(w=='claude'?'Claude':'Codex')+'</button>').join('')+'</div></div></div>').join('')
+ const st=STATES[cfg.state][1];$('digits').innerHTML=cfg.nums?st.map(v=>'<span class="digits">'+v.map(n=>'<span>'+val(n)+'</span>').join('')+'</span>').join(''):''
+ $('digits').style.display=cfg.nums?'flex':'none';$('digits').style.gap='3px'
+ $('width').textContent=(PW+(cfg.nums?50:0))+'px'
+ if(!replay)caption()}
+function caption(text){$('caption').textContent=text||['claude','codex'].map(w=>{const t=friend(w,0);return(w=='claude'?'Claude ':'Codex ')+ANIMALS[cfg.animal[w]].name+' · '+(t.wait?'새 값 기다리는 중':t.sleep?'한도 막혀서 자는 중':LEVELS[t.lvl])}).join('　　')}
+function pick(w,k){cfg.animal[w]=k;try{localStorage.setItem('pals-animals',JSON.stringify(cfg.animal))}catch(e){};ui();if($('pop').open)openMenu(true)}
+function play(type){if(cfg.still)return;scene={type,start:performance.now()};caption(SCENES[type][0]+'!')}
+function openMenu(settings){const d=$('pop'),st=STATES[cfg.state][1]
+ d.innerHTML='<div class="row">'+(settings?'<button onclick="openMenu(false)">‹ 뒤로</button><b>설정</b>':'<b>남은 사용량</b><button onclick="openMenu(true)">⚙ 설정</button>')+'<button onclick="$(\'pop\').close()" aria-label="닫기">✕</button></div>'+
+ (settings?['claude','codex'].map(w=>'<label class="row">'+(w=='claude'?'Claude':'Codex')+' 친구<select onchange="pick(\''+w+'\',this.value)">'+Object.entries(ANIMALS).map(([k,a])=>'<option value="'+k+'"'+(cfg.animal[w]==k?' selected':'')+'>'+a.name+'</option>').join('')+'</select></label>').join('')+
+  [['숫자 표시','nums'],['밝은 메뉴바','light'],['움직임 줄이기','still']].map(([l,k])=>'<label class="row">'+l+'<input type="checkbox" '+(cfg[k]?'checked':'')+' onchange="cfg.'+k+'=this.checked;ui()"></label>').join('')
+ :['claude','codex'].map((w,j)=>'<section><div class="row"><b>'+(w=='claude'?'Claude':'Codex')+'</b><small style="margin-left:auto;color:#666">'+ANIMALS[cfg.animal[w]].name+'</small></div>'+st[j].map((n,k)=>'<div class="row"><span>'+(k?'주간':'5시간')+'</span><strong>'+(n==-1?'소진':n==-2?'확인 중':n+'% 남음')+'</strong><time>'+(n==-2?'':RESETS[w][k])+'</time></div>').join('')+'</section>').join(''))
+ if(!d.open)d.showModal()}
+$('pairBtn').onclick=()=>openMenu(false)
+$('pop').onclick=e=>{const r=$('pop').getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)$('pop').close()}
+
+// ---------- activity replay ----------
+const level=n=>n<=0?0:n<2000?1:2
+function timeline(){const A=window.ACTIVITY;if(!A)return null
+ const start=new Date(A.start),out=[];let idle=0
+ for(let i=0;i<A.minutes;i++){const c=A.claude[i],x=A.codex[i]
+  if(c||x){if(idle>2&&out.length)out.push({gap:idle});idle=0;out.push({at:new Date(+start+i*60000),c,x})}
+  else if(out.length&&idle<2){idle++;out.push({at:new Date(+start+i*60000),c:0,x:0})}else idle++}
+ return out.length?out:[]}
+function drawStrip(list,pos){const c=$('strip'),g=c.getContext('2d'),w=c.width,h=c.height;g.clearRect(0,0,w,h)
+ if(!list||!list.length)return;const bw=w/list.length,max=Math.max(1,...list.map(e=>Math.max(e.c||0,e.x||0)))
+ list.forEach((e,i)=>{if(e.gap){g.fillStyle='#d7d5cc';g.fillRect(i*bw+bw/2-1,8,2,h-16);return}
+  g.fillStyle='#ff9c52';const hc=(e.c/max)*(h/2-4);g.fillRect(i*bw+1,h/2-hc,Math.max(1,bw-2),hc)
+  g.fillStyle='#62bdf6';const hx=(e.x/max)*(h/2-4);g.fillRect(i*bw+1,h/2,Math.max(1,bw-2),hx)})
+ if(pos!=null){g.fillStyle='#24362e';g.fillRect(pos*bw+bw/2-1,0,2,h)}}
+function setupReplay(){const list=timeline()
+ if(list===null){$('replayNote').innerHTML='활동 기록이 없어요. <code>python3 Scripts/activity-sample.py 1440</code> 실행 후 새로고침하세요.';$('replayBtn').disabled=true;return}
+ if(!list.length){$('replayNote').textContent='기록 구간에 활동이 없었어요. 둘 다 숨만 쉬어요.';$('replayBtn').disabled=true;return}
+ const A=window.ACTIVITY,mins=list.filter(e=>!e.gap).length
+ $('replayNote').textContent='최근 '+Math.round(A.minutes/60)+'시간 중 '+mins+'분을 '+Math.round(mins*.35)+'초로 · 살구색 Claude, 하늘색 Codex';drawStrip(list)
+ $('replayBtn').onclick=()=>{if(replay){stopReplay();return}scene=null;replay={list,i:0,saved:{...cfg.act}};$('replayBtn').textContent='■ 멈춤';step()}}
+function step(){if(!replay)return;const{list}=replay;if(replay.i>=list.length){stopReplay();return}
+ const e=list[replay.i];drawStrip(list,replay.i)
+ if(e.gap){caption('… '+e.gap+'분 동안 쉬는 중 …');cfg.act={claude:0,codex:0}}
+ else{cfg.act={claude:level(e.c),codex:level(e.x)};const hm=e.at.toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'})
+  caption(hm+' · Claude '+LEVELS[cfg.act.claude]+(e.c?' ('+e.c+')':'')+'　Codex '+LEVELS[cfg.act.codex]+(e.x?' ('+e.x+')':''))}
+ replay.i++;replay.timer=setTimeout(step,e.gap?700:350);ui()}
+function stopReplay(){if(!replay)return;clearTimeout(replay.timer);cfg.act=replay.saved;replay=null;$('replayBtn').textContent='▶ 재생';drawStrip(timeline());ui()}
+
+// ---------- loop ----------
+const stage=$('stage').getContext('2d'),mini=$('mini')
+function sizeMini(){const r=Math.max(1,Math.round(devicePixelRatio||1));mini.width=PW*r;mini.height=H*r;mini.style.width=PW+'px';mini.style.height=H+'px';return r}
+let miniScale=sizeMini();matchMedia('(resolution: 2dppx)').addEventListener?.('change',()=>miniScale=sizeMini())
+$('stage').width=PW*8;$('stage').height=H*8
+function frame(now){if(!document.hidden){
+ ;['claude','codex'].forEach(w=>{const st=anim[w],t=friend(w,now,scene&&scene.type=='race'?2:null),lvl=t.sleep?0:t.lvl
+  if(now-st.t>(t.sleep?1100:TICK[lvl])){st.f++;st.t=now}
+  if(now>st.blinkAt+3000+Math.random()*4000&&Math.random()<.02)st.blinkAt=now})
+ if(scene&&now-scene.start>SCENES[scene.type][1]){scene=null;if(!replay)caption()}
+ if(!scene&&!replay&&!cfg.still&&now>nextScene){nextScene=now+30000+Math.random()*30000;const a=friend('claude',now),b=friend('codex',now);if(!a.sleep&&!a.wait&&!b.sleep&&!b.wait)play(['boop','ball','race'][Math.floor(Math.random()*3)])}
+ drawPair(stage,8,now);drawPair(mini.getContext('2d'),miniScale,now)
+ document.querySelectorAll('#gallery canvas').forEach(c=>drawSolo(c.getContext('2d'),4,c.dataset.kind,now))}
+ requestAnimationFrame(frame)}
+if(location.hash=='#sleep')cfg.state=2
+if(location.hash=='#busy')cfg.act={claude:2,codex:1}
+if(location.hash.startsWith('#scene-'))setTimeout(()=>play(location.hash.slice(7)),300)
+ui();setupReplay();requestAnimationFrame(frame)
+</script></html>
