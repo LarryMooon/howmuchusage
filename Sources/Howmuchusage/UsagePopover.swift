@@ -598,12 +598,16 @@ struct Disclosure<Content: View>: View {
         self.content = content()
     }
 
+    static func toggle(_ open: Binding<Bool>) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { open.wrappedValue.toggle() }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Button {
-                var transaction = Transaction()
-                transaction.disablesAnimations = true
-                withTransaction(transaction) { open.toggle() }
+                Self.toggle($open)
             } label: {
                 HStack(spacing: 6) {
                     Chevron(open: open)
