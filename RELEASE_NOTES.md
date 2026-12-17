@@ -19,6 +19,9 @@
   (pal, name, 5h/1w bar, percent, reset time; click a service for
   per-model limits and the source) and a separate settings screen behind ⚙.
   Wording follows the Mac's language (Korean or English).
+- Click a pal in the popover to switch it: a dropdown shows every pal with
+  your current gauges. The pal sits on a small button chip with the pop-up
+  badge, so it reads as clickable.
 - Optional numbers beside the pals: Claude's percentages on the left,
   Codex's on the right.
 - The last account value survives a relaunch, so a 429 from Claude's usage

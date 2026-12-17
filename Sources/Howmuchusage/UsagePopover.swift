@@ -186,31 +186,85 @@ struct ServiceSection: View {
     }
 }
 
-/// The service's pal, drawn at its menu bar size, or a plain dot for bars.
+/// The service's pal at menu bar size. Clicking it opens a dropdown with a
+/// preview of every pal, drawn with the service's current gauges.
 struct PalIcon: View {
     @ObservedObject var store: UsageStore
     @ObservedObject var settings: AppSettings
     let provider: Provider
     @Environment(\.colorScheme) private var colorScheme
+    @State private var hovering = false
 
     var body: some View {
         let (mood, stale) = store.palMood(for: provider)
-        let pixels = PixelPals.pixels(settings.pal(for: provider), mood: mood)
         let dark = colorScheme == .dark
-        Canvas { context, _ in
+        Menu {
+            Picker(UIText.t("친구 바꾸기", "Change pal"), selection: selection) {
+                ForEach(PalKind.allCases) { kind in
+                    Label {
+                        Text(UIText.title(kind))
+                    } icon: {
+                        Image(nsImage: PalImage.make(kind, provider: provider, mood: mood, stale: stale, dark: dark))
+                    }
+                    .tag(kind)
+                }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Image(nsImage: PalImage.make(settings.pal(for: provider), provider: provider, mood: mood, stale: stale, dark: dark))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        // Looks pressable: a soft chip that brightens on hover, and the
+        // pop-up badge macOS uses for choices.
+        .padding(.horizontal, 4)
+        .padding(.vertical, 2)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(Color.primary.opacity(hovering ? 0.14 : 0.06))
+        )
+        .overlay(alignment: .bottomTrailing) {
+            Image(systemName: "chevron.up.chevron.down")
+                .font(.system(size: 6.5, weight: .bold))
+                .foregroundStyle(.secondary)
+                .frame(width: 11, height: 11)
+                .background(Circle().fill(.background))
+                .overlay(Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
+                .offset(x: 4, y: 3)
+                .allowsHitTesting(false)
+        }
+        .onHover { inside in
+            hovering = inside
+            if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+        }
+        .animation(.easeOut(duration: 0.12), value: hovering)
+        .help(UIText.t("눌러서 친구 바꾸기", "Click to change the pal"))
+        .accessibilityLabel(UIText.t("\(provider.displayName) 친구: \(UIText.title(settings.pal(for: provider)))",
+                                     "\(provider.displayName) pal: \(UIText.title(settings.pal(for: provider)))"))
+    }
+
+    private var selection: Binding<PalKind> {
+        provider == .claude ? $settings.claudePal : $settings.codexPal
+    }
+}
+
+/// A pal as an image (menus show images, not custom views). Drawn lazily,
+/// so it stays crisp at the screen's scale.
+enum PalImage {
+    static func make(_ kind: PalKind, provider: Provider, mood: PalMood, stale: Bool, dark: Bool) -> NSImage {
+        let pixels = PixelPals.pixels(kind, mood: mood)
+        let image = NSImage(size: NSSize(width: PixelPals.width, height: PixelPals.height + 2), flipped: true) { _ in
             for pixel in pixels {
                 let rgb = PalPalette.rgb(pixel.ink, provider: provider, waiting: mood.waiting, darkBar: dark)
-                context.fill(
-                    Path(CGRect(x: pixel.x, y: pixel.y + 1, width: pixel.width, height: pixel.height)),
-                    with: .color(Color(.sRGB, red: Double((rgb >> 16) & 0xFF) / 255,
-                                       green: Double((rgb >> 8) & 0xFF) / 255,
-                                       blue: Double(rgb & 0xFF) / 255,
-                                       opacity: stale ? 0.55 : 1))
-                )
+                NSColor(srgbRed: CGFloat((rgb >> 16) & 0xFF) / 255, green: CGFloat((rgb >> 8) & 0xFF) / 255,
+                        blue: CGFloat(rgb & 0xFF) / 255, alpha: stale ? 0.55 : 1).setFill()
+                NSRect(x: pixel.x, y: pixel.y + 1, width: pixel.width, height: pixel.height).fill()
             }
+            return true
         }
-        .frame(width: CGFloat(PixelPals.width), height: CGFloat(PixelPals.height + 2))
-        .accessibilityHidden(true)
+        image.isTemplate = false
+        return image
     }
 }
 

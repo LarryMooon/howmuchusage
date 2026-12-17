@@ -5,17 +5,30 @@ you have left — updated automatically, no matter where you use them (Mac,
 web, iPhone, iPad).
 
 <p align="center">
-  <img src="docs/images/menubar-closeup.png" alt="Howmuchusage in the macOS menu bar: Claude (CL) 5h 93% and 1w 0% left, Codex (CX) 5h 2% and 1w 85% left" width="450">
+  <img src="docs/images/menubar-pals.png" alt="Howmuchusage pixel pals in the macOS menu bar: Claude 68% and 95% left on the left, a snail for Claude and one for Codex, Codex 0% and 73% left on the right" width="316">
 </p>
 
 <p align="center">
-  <img src="docs/images/menubar-full.png" alt="Howmuchusage sitting next to other menu bar items on a Mac" width="920">
+  <img src="docs/images/popover.png" alt="The popover: Usage left, Claude Max 5h 68% (resets Fri 00:00) and 1w 95% (Thu 19:00), Codex Plus 5h 0% (21:48) and 1w 73% (Wed 23:32)" width="380">
 </p>
 
-`CL` is Claude and `CX` is Codex. Each block shows the 5-hour session (`5h`)
-and weekly (`1w`) quota. In the screenshot, Claude's weekly quota is used up
-(0%) while its session still has 93% left, and Codex has 2% of its session left
-with 85% of the week remaining.
+**Pixel pals** (Settings › Style) are small pixel characters whose bodies are
+the gauges: the upper gauge is the 5-hour session, the lower one the week.
+Pick a fox, long cat, whale or snail for each service (click the pal in the
+popover). Apricot is Claude, sky blue is Codex. They breathe while idle,
+walk while Codex or Claude Code works on this Mac, run when busy, and sleep
+when a limit is used up. Turn on numbers to see the percentages beside them.
+
+<p align="center">
+  <img src="docs/images/pixel-pals-skins.png" alt="The four pals (fox, long cat, whale, snail) in Claude and Codex colors on a dark and a light menu bar" width="380">
+</p>
+
+Prefer the original look? **Bars** shows each service as `5h` and `1w` rows
+with the percent left and a thin battery bar (`CL` = Claude, `CX` = Codex):
+
+<p align="center">
+  <img src="docs/images/menubar-closeup.png" alt="Bars style: Claude (CL) 5h 93% and 1w 0% left, Codex (CX) 5h 2% and 1w 85% left" width="450">
+</p>
 
 Numbers are always **remaining** quota. Green by default, yellow at 10% left,
 red at 5% left, gray when the value is too old to trust.
