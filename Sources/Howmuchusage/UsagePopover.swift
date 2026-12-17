@@ -29,10 +29,10 @@ struct UsagePopover: View {
     private var mainScreen: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                Text("남은 사용량")
+                Text(UIText.t("남은 사용량", "Usage left"))
                     .font(.system(size: 13, weight: .bold))
                 Spacer()
-                Text("초기화 시각")
+                Text(UIText.t("초기화 시각", "Resets"))
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
                 Button {
@@ -46,14 +46,14 @@ struct UsagePopover: View {
                 }
                 .buttonStyle(.borderless)
                 .keyboardShortcut("r", modifiers: .command)
-                .help("지금 다시 확인 (⌘R). 방금 확인한 서비스는 최소 간격을 기다려요.")
+                .help(UIText.t("지금 다시 확인 (⌘R). 방금 확인한 서비스는 최소 간격을 기다려요.", "Check now (⌘R). Services checked moments ago wait out their minimum interval."))
                 Button {
                     showSettings = true
                 } label: {
                     Image(systemName: "gearshape")
                 }
                 .buttonStyle(.borderless)
-                .help("상세 설정")
+                .help(UIText.t("상세 설정", "Settings"))
             }
 
             if let note = store.refreshNote {
@@ -78,7 +78,7 @@ struct UsagePopover: View {
             }
 
             HStack {
-                Menu("공식 사용량") {
+                Menu(UIText.t("공식 사용량", "Official usage")) {
                     ForEach(Provider.allCases, id: \.self) { provider in
                         Button(provider.displayName) { NSWorkspace.shared.open(provider.usageURL) }
                     }
@@ -86,7 +86,7 @@ struct UsagePopover: View {
                 .menuStyle(.borderlessButton)
                 .fixedSize()
                 Spacer()
-                Button("종료") { NSApplication.shared.terminate(nil) }
+                Button(UIText.t("종료", "Quit")) { NSApplication.shared.terminate(nil) }
                     .buttonStyle(.borderless)
             }
             .font(.system(size: 11))
@@ -99,7 +99,7 @@ struct UsagePopover: View {
         settings.displayMode.providers.compactMap { provider in
             guard let snapshot = store.state(for: provider).snapshot,
                   let freshness = store.freshness(for: provider), freshness != .live else { return nil }
-            return "\(provider.displayName) · \(KoreanFormat.age(since: snapshot.observedAt, now: store.now)) 저장됨"
+            return UIText.t("\(provider.displayName) · \(UIText.age(since: snapshot.observedAt, now: store.now)) 저장됨", "\(provider.displayName) · saved \(UIText.age(since: snapshot.observedAt, now: store.now))")
         }
     }
 }
@@ -131,7 +131,7 @@ struct ServiceSection: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("모델별 한도와 출처 보기")
+                .help(UIText.t("모델별 한도와 출처 보기", "Show per-model limits and source"))
                 Spacer()
                 Text(statusText(state: state, lines: lines))
                     .font(.system(size: 11))
@@ -139,7 +139,7 @@ struct ServiceSection: View {
             }
 
             if lines.isEmpty, state.snapshot == nil, !state.needsSetup {
-                Text("값을 기다리는 중이에요.")
+                Text(UIText.t("값을 기다리는 중이에요.", "Waiting for a value."))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
@@ -166,7 +166,7 @@ struct ServiceSection: View {
             }
 
             if let warning = state.warning {
-                Label(KoreanFormat.message(warning), systemImage: "exclamationmark.triangle")
+                Label(UIText.message(warning), systemImage: "exclamationmark.triangle")
                     .font(.caption2)
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
@@ -177,10 +177,10 @@ struct ServiceSection: View {
     }
 
     private func statusText(state: ProviderState, lines: [DisplayLine]) -> String {
-        if state.isRefreshing { return "확인 중…" }
-        if lines.contains(where: \.isPaused) { return "주간 한도 소진" }
+        if state.isRefreshing { return UIText.t("확인 중…", "Checking…") }
+        if lines.contains(where: \.isPaused) { return UIText.t("주간 한도 소진", "Weekly limit used up") }
         if state.snapshot == nil || (!lines.isEmpty && lines.allSatisfy { $0.remainingPercent == nil }) {
-            return state.needsSetup ? "" : "새 값 대기 중"
+            return state.needsSetup ? "" : UIText.t("새 값 대기 중", "Waiting for a fresh value")
         }
         return state.snapshot?.planName ?? ""
     }
@@ -220,7 +220,7 @@ struct UsageRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Text(KoreanFormat.windowLabel(line.label))
+            Text(UIText.windowLabel(line.label))
                 .font(.system(size: 12))
                 .frame(width: 34, alignment: .leading)
             UsageBar(remaining: line.isPaused ? 0 : line.remainingPercent ?? 0, level: line.level)
@@ -228,12 +228,14 @@ struct UsageRow: View {
                 .font(.system(size: 13, weight: .bold))
                 .monospacedDigit()
                 .foregroundStyle(percentColor)
-                .frame(width: 52, alignment: .trailing)
+                .frame(width: 48, alignment: .trailing)
             Text(resetText)
                 .font(.system(size: 11))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
-                .frame(width: 52, alignment: .trailing)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .frame(width: 62, alignment: .trailing)
         }
         .help(helpText)
     }
@@ -250,19 +252,19 @@ struct UsageRow: View {
 
     private var resetText: String {
         if line.isPaused { return "" }
-        if line.isResetPassed && line.remainingPercent == nil { return "확인 중" }
-        return line.resetsAt.map { KoreanFormat.resetTime($0, now: now) } ?? ""
+        if line.isResetPassed && line.remainingPercent == nil { return UIText.t("확인 중", "confirming") }
+        return line.resetsAt.map { UIText.resetTime($0, now: now) } ?? ""
     }
 
     private var helpText: String {
         if line.isPaused {
-            return "주간 한도를 다 써서 세션도 쉬는 중" + (line.resetsAt.map { " · \(KoreanFormat.resetTime($0, now: now)) 초기화" } ?? "")
+            return UIText.t("주간 한도를 다 써서 세션도 쉬는 중", "Weekly limit used up, so the session is paused") + (line.resetsAt.map { UIText.t(" · \(UIText.resetTime($0, now: now)) 초기화", " · resets \(UIText.resetTime($0, now: now))") } ?? "")
         }
         if line.isResetPassed {
-            return line.remainingPercent == nil ? "초기화가 지나 새 값을 기다리는 중" : "방금 초기화 · 확인 중"
+            return line.remainingPercent == nil ? UIText.t("초기화가 지나 새 값을 기다리는 중", "Reset passed, waiting for a fresh value") : UIText.t("방금 초기화 · 확인 중", "Just reset · confirming")
         }
         guard let resetsAt = line.resetsAt else { return "" }
-        return "\(KoreanFormat.duration(resetsAt.timeIntervalSince(now))) 뒤 초기화"
+        return UIText.t("\(UIText.duration(resetsAt.timeIntervalSince(now))) 뒤 초기화", "Resets in \(UIText.duration(resetsAt.timeIntervalSince(now)))")
     }
 }
 
@@ -330,7 +332,7 @@ struct SourceLine: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(sourceText)
             if let next = state.nextRefreshAt, next > now {
-                Text("다음 확인 \(KoreanFormat.duration(next.timeIntervalSince(now))) 뒤")
+                Text(UIText.t("다음 확인 \(UIText.duration(next.timeIntervalSince(now))) 뒤", "Next check in \(UIText.duration(next.timeIntervalSince(now)))"))
             }
         }
         .font(.caption2)
@@ -340,8 +342,8 @@ struct SourceLine: View {
     }
 
     private var sourceText: String {
-        var parts = ["출처: \(snapshot.source.displayName)", KoreanFormat.age(since: snapshot.observedAt, now: now)]
-        if !snapshot.source.isActiveAccountQuery { parts.append("이 Mac만") }
+        var parts = [UIText.t("출처: \(snapshot.source.displayName)", "Source: \(snapshot.source.displayName)"), UIText.age(since: snapshot.observedAt, now: now)]
+        if !snapshot.source.isActiveAccountQuery { parts.append(UIText.t("이 Mac만", "this Mac only")) }
         if let account = snapshot.accountLabel { parts.append(account) }
         return parts.joined(separator: " · ")
     }
@@ -357,17 +359,17 @@ struct ConnectionView: View {
         case .idle, .connected:
             EmptyView()
         case .connecting(let message):
-            Label(KoreanFormat.message(message), systemImage: "hourglass")
+            Label(UIText.message(message), systemImage: "hourglass")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         case .failing(let message):
-            Label(KoreanFormat.message(message), systemImage: "exclamationmark.triangle")
+            Label(UIText.message(message), systemImage: "exclamationmark.triangle")
                 .font(.caption2)
                 .foregroundStyle(.orange)
                 .fixedSize(horizontal: false, vertical: true)
         case .needsSetup(let need):
             VStack(alignment: .leading, spacing: 6) {
-                Text(KoreanFormat.message(need.message))
+                Text(UIText.message(need.message))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -383,26 +385,26 @@ struct ConnectionView: View {
     private func actions(for need: SetupNeed) -> some View {
         switch need {
         case .codexNotInstalled:
-            Button("설치 명령 복사") {
+            Button(UIText.t("설치 명령 복사", "Copy install command")) {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString("brew install codex", forType: .string)
             }
-            Button("codex 위치 지정…") { CodexLocator.choose(store: store) }
+            Button(UIText.t("codex 위치 지정…", "Locate codex…")) { CodexLocator.choose(store: store) }
         case .codexSignedOut:
-            Button("ChatGPT로 로그인") { store.connectCodex() }
+            Button(UIText.t("ChatGPT로 로그인", "Sign in with ChatGPT")) { store.connectCodex() }
                 .buttonStyle(.borderedProminent)
         case .codexAPIKey:
-            Button("ChatGPT로 로그인") { store.connectCodex() }
+            Button(UIText.t("ChatGPT로 로그인", "Sign in with ChatGPT")) { store.connectCodex() }
         case .claudeNotConnected:
-            Button("Claude 연결") { store.connectClaude() }
+            Button(UIText.t("Claude 연결", "Connect Claude")) { store.connectClaude() }
                 .buttonStyle(.borderedProminent)
-                .help("Claude Code가 키체인에 둔 로그인을 읽어요. \"항상 허용\"을 한 번 골라 주세요.")
+                .help(UIText.t("Claude Code가 키체인에 둔 로그인을 읽어요. \"항상 허용\"을 한 번 골라 주세요.", "Reads the login Claude Code keeps in Keychain. Choose \"Always Allow\" once."))
         case .claudeNotSignedIn, .claudeRelogin:
-            Button("Claude Code로 로그인") { store.openClaudeSignIn() }
-            Button("다시 시도") { store.connectClaude() }
+            Button(UIText.t("Claude Code로 로그인", "Sign in via Claude Code")) { store.openClaudeSignIn() }
+            Button(UIText.t("다시 시도", "Retry")) { store.connectClaude() }
         case .claudeExpired:
-            Button("Claude Code 열기") { store.openClaudeSignIn() }
-            Button("다시 시도") { store.kick(.claude) }
+            Button(UIText.t("Claude Code 열기", "Open Claude Code")) { store.openClaudeSignIn() }
+            Button(UIText.t("다시 시도", "Retry")) { store.kick(.claude) }
         }
     }
 }
@@ -415,7 +417,7 @@ enum CodexLocator {
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         panel.showsHiddenFiles = true
-        panel.message = "codex 실행 파일을 골라 주세요"
+        panel.message = UIText.t("codex 실행 파일을 골라 주세요", "Choose the codex executable")
         if panel.runModal() == .OK, let url = panel.url {
             store.setCodexPath(url.path)
         }
@@ -437,99 +439,99 @@ struct SettingsScreen: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ZStack {
-                Text("상세 설정").font(.system(size: 13, weight: .bold))
+                Text(UIText.t("상세 설정", "Settings")).font(.system(size: 13, weight: .bold))
                 HStack {
                     Button(action: onBack) {
                         Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold))
                     }
                     .buttonStyle(.borderless)
                     .keyboardShortcut(.cancelAction)
-                    .help("뒤로")
+                    .help(UIText.t("뒤로", "Back"))
                     Spacer()
                 }
             }
             .padding(.bottom, 10)
 
-            SettingRow("메뉴바 표시") {
+            SettingRow(UIText.t("메뉴바 표시", "Menu bar")) {
                 Picker("", selection: $settings.displayMode) {
-                    ForEach(DisplayMode.allCases) { Text(KoreanFormat.title($0)).tag($0) }
+                    ForEach(DisplayMode.allCases) { Text(UIText.title($0)).tag($0) }
                 }
                 .labelsHidden()
                 .fixedSize()
             }
-            SettingRow("메뉴바 모양") {
+            SettingRow(UIText.t("메뉴바 모양", "Style")) {
                 Picker("", selection: $settings.menuBarStyle) {
-                    ForEach(MenuBarStyle.allCases) { Text($0 == .pals ? "픽셀 친구" : "막대").tag($0) }
+                    ForEach(MenuBarStyle.allCases) { Text($0 == .pals ? UIText.t("픽셀 친구", "Pixel pals") : UIText.t("막대", "Bars")).tag($0) }
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
                 .fixedSize()
             }
             if settings.menuBarStyle == .pals {
-                SettingRow("Claude 친구") { palPicker($settings.claudePal) }
-                SettingRow("Codex 친구") { palPicker($settings.codexPal) }
-                SettingRow("숫자 표시") {
+                SettingRow(UIText.t("Claude 친구", "Claude pal")) { palPicker($settings.claudePal) }
+                SettingRow(UIText.t("Codex 친구", "Codex pal")) { palPicker($settings.codexPal) }
+                SettingRow(UIText.t("숫자 표시", "Show numbers")) {
                     Toggle("", isOn: $settings.palNumbers).labelsHidden().toggleStyle(.switch).controlSize(.small)
-                        .help("Claude는 왼쪽, Codex는 오른쪽에 남은 %를 표시해요.")
+                        .help(UIText.t("Claude는 왼쪽, Codex는 오른쪽에 남은 %를 표시해요.", "Shows the percent left: Claude's on the left, Codex's on the right."))
                 }
-                SettingRow("움직임 줄이기") {
+                SettingRow(UIText.t("움직임 줄이기", "Reduce motion")) {
                     Toggle("", isOn: $settings.reduceMotion).labelsHidden().toggleStyle(.switch).controlSize(.small)
                 }
             } else {
-                SettingRow("작게 표시") {
+                SettingRow(UIText.t("작게 표시", "Compact")) {
                     Toggle("", isOn: Binding(
                         get: { settings.menuBarSize == .compact },
                         set: { settings.menuBarSize = $0 ? .compact : .auto }
                     ))
                     .labelsHidden().toggleStyle(.switch).controlSize(.small)
-                    .help("끄면 자리가 모자랄 때만 자동으로 작아져요.")
+                    .help(UIText.t("끄면 자리가 모자랄 때만 자동으로 작아져요.", "When off, it shrinks only when the menu bar runs out of room."))
                 }
             }
-            SettingRow("로그인 시 실행", divider: false) {
+            SettingRow(UIText.t("로그인 시 실행", "Launch at login"), divider: false) {
                 Toggle("", isOn: Binding(get: { launchAtLogin }, set: { setLaunchAtLogin($0) }))
                     .labelsHidden().toggleStyle(.switch).controlSize(.small)
             }
 
             Divider().padding(.vertical, 6)
-            Disclosure("계정 및 연결", open: $showAccounts) {
+            Disclosure(UIText.t("계정 및 연결", "Accounts and connections"), open: $showAccounts) {
                 VStack(alignment: .leading, spacing: 8) {
                     Toggle(isOn: Binding(get: { bridgeInstalled }, set: { setBridge($0) })) {
                         VStack(alignment: .leading, spacing: 1) {
-                            Text("Claude Code statusline 힌트")
-                            Text("이 Mac에서 Claude Code를 쓸 때 바로 갱신").font(.caption2).foregroundStyle(.secondary)
+                            Text(UIText.t("Claude Code statusline 힌트", "Claude Code statusline hint"))
+                            Text(UIText.t("이 Mac에서 Claude Code를 쓸 때 바로 갱신", "Instant updates while Claude Code runs on this Mac")).font(.caption2).foregroundStyle(.secondary)
                         }
                     }
                     .toggleStyle(.switch).controlSize(.small)
                     if settings.claudeConnected {
                         Toggle(isOn: Binding(get: { settings.claudeAutoRefresh }, set: { store.setClaudeAutoRefresh($0) })) {
                             VStack(alignment: .leading, spacing: 1) {
-                                Text("Claude 로그인 자동 갱신")
-                                Text("갱신한 로그인을 Claude Code에도 저장").font(.caption2).foregroundStyle(.secondary)
+                                Text(UIText.t("Claude 로그인 자동 갱신", "Renew Claude login automatically"))
+                                Text(UIText.t("갱신한 로그인을 Claude Code에도 저장", "Saves the renewed login back for Claude Code")).font(.caption2).foregroundStyle(.secondary)
                             }
                         }
                         .toggleStyle(.switch).controlSize(.small)
-                        Button("Claude 연결 끊기") { store.disconnectClaude() }
+                        Button(UIText.t("Claude 연결 끊기", "Disconnect Claude")) { store.disconnectClaude() }
                             .buttonStyle(.link)
                     } else {
-                        Button("Claude 연결") { store.connectClaude() }
+                        Button(UIText.t("Claude 연결", "Connect Claude")) { store.connectClaude() }
                     }
-                    Button("codex 위치 지정…") { CodexLocator.choose(store: store) }
+                    Button(UIText.t("codex 위치 지정…", "Locate codex…")) { CodexLocator.choose(store: store) }
                         .buttonStyle(.link)
                 }
                 .font(.system(size: 12))
             }
-            Disclosure("진단 정보", open: $showDiagnostics) {
+            Disclosure(UIText.t("진단 정보", "Diagnostics"), open: $showDiagnostics) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("버전 \(AppInfo.version)")
+                    Text(UIText.t("버전 \(AppInfo.version)", "Version \(AppInfo.version)"))
                     ForEach(Provider.allCases, id: \.self) { provider in
                         let state = store.state(for: provider)
                         if let snapshot = state.snapshot {
                             SourceLine(snapshot: snapshot, state: state, now: store.now)
                         } else {
-                            Text("\(provider.displayName): 값 없음")
+                            Text(UIText.t("\(provider.displayName): 값 없음", "\(provider.displayName): no value"))
                         }
                     }
-                    Text("활동: Claude \(KoreanFormat.activity(store.activityLevel[.claude] ?? 0)) · Codex \(KoreanFormat.activity(store.activityLevel[.codex] ?? 0))")
+                    Text(UIText.t("활동: Claude \(UIText.activity(store.activityLevel[.claude] ?? 0)) · Codex \(UIText.activity(store.activityLevel[.codex] ?? 0))", "Activity: Claude \(UIText.activity(store.activityLevel[.claude] ?? 0)) · Codex \(UIText.activity(store.activityLevel[.codex] ?? 0))"))
                 }
                 .font(.caption2)
                 .foregroundStyle(.secondary)
@@ -551,7 +553,7 @@ struct SettingsScreen: View {
 
     private func palPicker(_ selection: Binding<PalKind>) -> some View {
         Picker("", selection: selection) {
-            ForEach(PalKind.allCases) { Text(KoreanFormat.title($0)).tag($0) }
+            ForEach(PalKind.allCases) { Text(UIText.title($0)).tag($0) }
         }
         .labelsHidden()
         .fixedSize()
@@ -565,10 +567,10 @@ struct SettingsScreen: View {
                 try SMAppService.mainApp.unregister()
             }
             message = SMAppService.mainApp.status == .requiresApproval
-                ? "시스템 설정 › 일반 › 로그인 항목에서 Howmuchusage를 허용해 주세요."
+                ? UIText.t("시스템 설정 › 일반 › 로그인 항목에서 Howmuchusage를 허용해 주세요.", "Allow Howmuchusage in System Settings › General › Login Items.")
                 : nil
         } catch {
-            message = "로그인 시 실행: \(error.localizedDescription) (앱을 /Applications에 먼저 설치해 주세요)"
+            message = UIText.t("로그인 시 실행: \(error.localizedDescription) (앱을 /Applications에 먼저 설치해 주세요)", "Launch at login: \(error.localizedDescription) (install the app in /Applications first)")
         }
         launchAtLogin = SMAppService.mainApp.status == .enabled
     }
@@ -703,14 +705,20 @@ struct CreditRow: View {
 
     private var detail: String {
         guard let expiresAt = credit.expiresAt else { return credit.amountText }
-        if expiresAt <= now { return "\(credit.amountText) · 만료됨" }
-        return "\(credit.amountText) · \(KoreanFormat.duration(expiresAt.timeIntervalSince(now))) 뒤 만료"
+        if expiresAt <= now { return UIText.t("\(credit.amountText) · 만료됨", "\(credit.amountText) · expired") }
+        return UIText.t("\(credit.amountText) · \(UIText.duration(expiresAt.timeIntervalSince(now))) 뒤 만료", "\(credit.amountText) · expires in \(UIText.duration(expiresAt.timeIntervalSince(now)))")
     }
 }
 
-/// Korean wording for the popover.
-enum KoreanFormat {
+/// Popover wording in the Mac's language (Korean or English).
+enum UIText {
+    /// Follows the Mac's language: Korean when it comes first, English otherwise.
+    static let korean = Locale.preferredLanguages.first?.lowercased().hasPrefix("ko") ?? false
+
+    static func t(_ ko: String, _ en: String) -> String { korean ? ko : en }
+
     static func windowLabel(_ label: String) -> String {
+        guard korean else { return label }
         switch label {
         case "5h": return "5시간"
         case "1w": return "주간"
@@ -721,38 +729,38 @@ enum KoreanFormat {
     static func duration(_ seconds: TimeInterval) -> String {
         let total = max(0, Int(seconds))
         let days = total / 86_400, hours = (total % 86_400) / 3_600, minutes = (total % 3_600) / 60
-        if days > 0 { return "\(days)일 \(hours)시간" }
-        if hours > 0 { return "\(hours)시간 \(minutes)분" }
-        if minutes > 0 { return "\(minutes)분" }
-        return "1분 안"
+        if days > 0 { return t("\(days)일 \(hours)시간", "\(days)d \(hours)h") }
+        if hours > 0 { return t("\(hours)시간 \(minutes)분", "\(hours)h \(minutes)m") }
+        if minutes > 0 { return t("\(minutes)분", "\(minutes)m") }
+        return t("1분 안", "<1m")
     }
 
     static func age(since date: Date, now: Date) -> String {
         let seconds = Int(now.timeIntervalSince(date))
-        if seconds < 60 { return "방금" }
-        if seconds < 3_600 { return "\(seconds / 60)분 전" }
-        if seconds < 86_400 { return "\(seconds / 3_600)시간 전" }
-        return "\(seconds / 86_400)일 전"
+        if seconds < 60 { return t("방금", "just now") }
+        if seconds < 3_600 { return t("\(seconds / 60)분 전", "\(seconds / 60)m ago") }
+        if seconds < 86_400 { return t("\(seconds / 3_600)시간 전", "\(seconds / 3_600)h ago") }
+        return t("\(seconds / 86_400)일 전", "\(seconds / 86_400)d ago")
     }
 
-    /// "18:40" today, "수 23:32" on another day this week, "12/24" later.
+    /// "18:40" today, weekday and time within a week ("수 23:32", "Wed 23:32"), date later.
     static func resetTime(_ date: Date, now: Date, calendar: Calendar = .current) -> String {
         let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "ko_KR")
+        formatter.locale = Locale(identifier: korean ? "ko_KR" : (Locale.preferredLanguages.first ?? "en_US"))
         formatter.calendar = calendar
         if calendar.isDate(date, inSameDayAs: now) {
-            formatter.dateFormat = "HH:mm"
+            formatter.setLocalizedDateFormatFromTemplate("HHmm")
         } else if date.timeIntervalSince(now) < 7 * 86_400 {
-            formatter.dateFormat = "E HH:mm"
+            formatter.setLocalizedDateFormatFromTemplate("EEEHHmm")
         } else {
-            formatter.dateFormat = "M/d"
+            formatter.setLocalizedDateFormatFromTemplate("Md")
         }
         return formatter.string(from: date)
     }
 
     static func title(_ mode: DisplayMode) -> String {
         switch mode {
-        case .both: return "둘 다"
+        case .both: return t("둘 다", "Both")
         case .claude: return "Claude"
         case .codex: return "Codex"
         }
@@ -760,16 +768,17 @@ enum KoreanFormat {
 
     static func title(_ kind: PalKind) -> String {
         switch kind {
-        case .fox: return "여우"
-        case .cat: return "길쭉 고양이"
-        case .whale: return "고래"
-        case .snail: return "달팽이"
+        case .fox: return t("여우", "Fox")
+        case .cat: return t("길쭉 고양이", "Long cat")
+        case .whale: return t("고래", "Whale")
+        case .snail: return t("달팽이", "Snail")
         }
     }
 
     /// Korean for the app's own English messages; anything else (server
     /// details, unknown errors) is shown as it came.
     static func message(_ english: String) -> String {
+        guard korean else { return english }
         if english.hasPrefix("Network error: ") { return "네트워크 오류: " + english.dropFirst("Network error: ".count) }
         if english.hasPrefix("Keychain access was denied") { return "키체인 접근이 거부됐어요. 다시 시도하고 \"항상 허용\"을 골라 주세요." }
         if english.hasPrefix("Claude usage request failed (HTTP") {
@@ -802,6 +811,7 @@ enum KoreanFormat {
     ]
 
     static func activity(_ level: Int) -> String {
-        ["쉬는 중", "일하는 중", "바쁨"][max(0, min(2, level))]
+        let index = max(0, min(2, level))
+        return korean ? ["쉬는 중", "일하는 중", "바쁨"][index] : ["resting", "working", "busy"][index]
     }
 }
