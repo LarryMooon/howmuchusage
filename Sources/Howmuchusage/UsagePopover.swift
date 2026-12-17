@@ -121,14 +121,12 @@ struct ServiceSection: View {
             HStack(spacing: 7) {
                 PalIcon(store: store, settings: settings, provider: provider)
                 Button {
-                    withAnimation(.easeOut(duration: 0.15)) { expanded.toggle() }
+                    expanded.toggle()
                 } label: {
                     HStack(spacing: 4) {
                         Text(provider.displayName)
                             .font(.system(size: 13, weight: .bold))
-                        Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(.secondary)
+                        Chevron(open: expanded)
                     }
                     .contentShape(Rectangle())
                 }
@@ -470,6 +468,10 @@ struct SettingsScreen: View {
             if settings.menuBarStyle == .pals {
                 SettingRow("Claude 친구") { palPicker($settings.claudePal) }
                 SettingRow("Codex 친구") { palPicker($settings.codexPal) }
+                SettingRow("숫자 표시") {
+                    Toggle("", isOn: $settings.palNumbers).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                        .help("Claude는 왼쪽, Codex는 오른쪽에 남은 %를 표시해요.")
+                }
                 SettingRow("움직임 줄이기") {
                     Toggle("", isOn: $settings.reduceMotion).labelsHidden().toggleStyle(.switch).controlSize(.small)
                 }
@@ -489,7 +491,7 @@ struct SettingsScreen: View {
             }
 
             Divider().padding(.vertical, 6)
-            DisclosureGroup("계정 및 연결", isExpanded: $showAccounts) {
+            Disclosure("계정 및 연결", open: $showAccounts) {
                 VStack(alignment: .leading, spacing: 8) {
                     Toggle(isOn: Binding(get: { bridgeInstalled }, set: { setBridge($0) })) {
                         VStack(alignment: .leading, spacing: 1) {
@@ -514,10 +516,9 @@ struct SettingsScreen: View {
                     Button("codex 위치 지정…") { CodexLocator.choose(store: store) }
                         .buttonStyle(.link)
                 }
-                .padding(.top, 6)
+                .font(.system(size: 12))
             }
-            .font(.system(size: 12, weight: .semibold))
-            DisclosureGroup("진단 정보", isExpanded: $showDiagnostics) {
+            Disclosure("진단 정보", open: $showDiagnostics) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("버전 \(AppInfo.version)")
                     ForEach(Provider.allCases, id: \.self) { provider in
@@ -532,10 +533,7 @@ struct SettingsScreen: View {
                 }
                 .font(.caption2)
                 .foregroundStyle(.secondary)
-                .padding(.top, 6)
             }
-            .font(.system(size: 12, weight: .semibold))
-            .padding(.top, 4)
 
             if let message {
                 Text(message)
@@ -583,6 +581,58 @@ struct SettingsScreen: View {
             message = error.localizedDescription
         }
         bridgeInstalled = store.bridge.isInstalled
+    }
+}
+
+/// Opens instantly so the popover's own resize is the only motion; the
+/// chevron turns to show the state. (DisclosureGroup's slide animation
+/// fought the popover resize and looked jumpy.)
+struct Disclosure<Content: View>: View {
+    let title: String
+    @Binding var open: Bool
+    let content: Content
+
+    init(_ title: String, open: Binding<Bool>, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self._open = open
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) { open.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Chevron(open: open)
+                    Text(title).font(.system(size: 12, weight: .semibold))
+                    Spacer()
+                }
+                .frame(minHeight: 26)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if open {
+                content
+                    .padding(.leading, 15)
+                    .padding(.bottom, 4)
+            }
+        }
+    }
+}
+
+/// The one disclosure arrow used everywhere, turning instead of swapping.
+struct Chevron: View {
+    let open: Bool
+
+    var body: some View {
+        Image(systemName: "chevron.right")
+            .font(.system(size: 9, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .rotationEffect(.degrees(open ? 90 : 0))
+            .animation(.easeOut(duration: 0.12), value: open)
     }
 }
 

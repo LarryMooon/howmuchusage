@@ -75,6 +75,7 @@ final class AppSettings: ObservableObject {
         static let claudePal = "claudePal"
         static let codexPal = "codexPal"
         static let reduceMotion = "reduceMotion"
+        static let palNumbers = "palNumbers"
         static let claudeConnected = "claudeConnected"
         // Renamed so everyone starts with renewal off: the first Keychain
         // write-back (via `security -i`) truncated logins longer than ~2 KB.
@@ -110,6 +111,11 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(reduceMotion, forKey: Key.reduceMotion) }
     }
 
+    /// Percentages beside the pals: Claude's on the left, Codex's on the right.
+    @Published var palNumbers: Bool {
+        didSet { defaults.set(palNumbers, forKey: Key.palNumbers) }
+    }
+
     func pal(for provider: Provider) -> PalKind {
         provider == .claude ? claudePal : codexPal
     }
@@ -136,6 +142,7 @@ final class AppSettings: ObservableObject {
         claudePal = PalKind(rawValue: defaults.string(forKey: Key.claudePal) ?? "") ?? .fox
         codexPal = PalKind(rawValue: defaults.string(forKey: Key.codexPal) ?? "") ?? .cat
         reduceMotion = defaults.bool(forKey: Key.reduceMotion)
+        palNumbers = defaults.bool(forKey: Key.palNumbers)
         claudeConnected = defaults.bool(forKey: Key.claudeConnected)
         claudeAutoRefresh = defaults.object(forKey: Key.claudeAutoRefresh) as? Bool ?? false
         codexPath = defaults.string(forKey: Key.codexPath)

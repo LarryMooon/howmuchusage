@@ -274,10 +274,29 @@ final class StatusItemController: NSObject {
             let (mood, stale) = store.palMood(for: provider)
             return PalAnimator.Pal(provider: provider, kind: store.settings.pal(for: provider), mood: mood, stale: stale)
         })
-        let width = CGFloat(PixelPals.pairWidth(count: providers.count) + 4)
+        // Optional numbers sit outside the pair: Claude's on the left, Codex's on the right.
+        let showNumbers = store.settings.palNumbers
+        palView.numbers = showNumbers ? Dictionary(uniqueKeysWithValues: providers.map { ($0, palNumbers(for: $0)) }) : [:]
+        palView.numbersLeft = showNumbers && providers.contains(.claude)
+        palView.numbersRight = showNumbers && providers.contains(.codex)
+        let digits = CGFloat((palView.numbersLeft ? 1 : 0) + (palView.numbersRight ? 1 : 0)) * PalStatusView.numbersWidth
+        let width = CGFloat(PixelPals.pairWidth(count: providers.count) + 4) + digits
         if statusItem.length != width { statusItem.length = width }
         drawPals()
         schedulePalTimer()
+    }
+
+    /// Top: 5 hours, bottom: week, in the colors the bars use.
+    private func palNumbers(for provider: Provider) -> [PalStatusView.Number] {
+        guard let snapshot = store.state(for: provider).snapshot, let freshness = store.freshness(for: provider) else {
+            return [.init(text: "--", level: .stale), .init(text: "--", level: .stale)]
+        }
+        let lines = UsageDisplay.headlineLines(for: snapshot, freshness: freshness, now: store.now)
+        guard let first = lines.first else { return [.init(text: "--", level: .stale), .init(text: "--", level: .stale)] }
+        return [first, lines.count > 1 ? lines[1] : first].map { line in
+            if line.isPaused { return .init(text: "Ⅱ", level: .critical) }
+            return .init(text: line.remainingPercent.map { "\($0)%" } ?? "--", level: line.level)
+        }
     }
 
     private func drawPals() {
@@ -589,6 +608,23 @@ final class PalStatusView: NSView {
         didSet { if content != oldValue { needsDisplay = true } }
     }
 
+    struct Number: Equatable {
+        let text: String
+        let level: UsageLevel
+    }
+
+    static let numbersWidth: CGFloat = 24
+
+    var numbers: [Provider: [Number]] = [:] {
+        didSet { if numbers != oldValue { needsDisplay = true } }
+    }
+    var numbersLeft = false {
+        didSet { if numbersLeft != oldValue { needsDisplay = true } }
+    }
+    var numbersRight = false {
+        didSet { if numbersRight != oldValue { needsDisplay = true } }
+    }
+
     var onClick: (() -> Void)?
 
     override var isFlipped: Bool { true }
@@ -598,7 +634,8 @@ final class PalStatusView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        let originX = CGFloat(2)
+        let originX = 2 + (numbersLeft ? Self.numbersWidth : 0)
+        drawNumbers()
         let originY = floor((bounds.height - CGFloat(PixelPals.height)) / 2)
         // The menu bar follows the wallpaper; outlines flip to stay visible.
         let darkBar = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -616,6 +653,28 @@ final class PalStatusView: NSView {
             ).setFill()
             NSRect(x: originX + CGFloat(pixel.x), y: originY + CGFloat(pixel.y),
                    width: CGFloat(pixel.width), height: CGFloat(pixel.height)).fill()
+        }
+    }
+
+    /// Two small rows like the compact bars: same font, color only when it matters.
+    private func drawNumbers() {
+        let rowHeight = bounds.height / 2
+        let sides: [(Provider, Bool)] = [(.claude, numbersLeft), (.codex, numbersRight)]
+        for (provider, shown) in sides where shown {
+            guard let rows = numbers[provider] else { continue }
+            let left = provider == .claude
+            let x = left ? 1 : bounds.width - Self.numbersWidth - 1
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.alignment = left ? .right : .left
+            for (index, number) in rows.prefix(2).enumerated() {
+                let color: NSColor = number.level == .good ? .labelColor : UsageStatusView.color(for: number.level)
+                let y = CGFloat(index) * rowHeight + max(0, (rowHeight - 8.5) / 2)
+                number.text.draw(in: NSRect(x: x, y: y, width: Self.numbersWidth - 2, height: 8.5), withAttributes: [
+                    .font: NSFont.monospacedDigitSystemFont(ofSize: 7.4, weight: .bold),
+                    .foregroundColor: color,
+                    .paragraphStyle: paragraph
+                ])
+            }
         }
     }
 }
