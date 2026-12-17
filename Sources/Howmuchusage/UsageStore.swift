@@ -59,6 +59,10 @@ final class UsageStore: ObservableObject {
     @Published private(set) var states: [Provider: ProviderState] = [.claude: ProviderState(), .codex: ProviderState()]
     /// Ticks so relative times, freshness and passed resets re-render.
     @Published private(set) var now = Date()
+    /// How hard each service works on this Mac right now (0 resting, 1 working,
+    /// 2 busy), from local output-token counts. Only read for the pixel pals.
+    @Published private(set) var activityLevel: [Provider: Int] = [:]
+    private let activityMeter = LocalActivityMeter()
 
     let settings: AppSettings
     private let codex: CodexProvider
@@ -149,11 +153,12 @@ final class UsageStore: ObservableObject {
 
     func freshness(for provider: Provider) -> Freshness? {
         guard let snapshot = state(for: provider).snapshot else { return nil }
-        return Freshness.evaluate(
+        let freshness = Freshness.evaluate(
             observedAt: snapshot.observedAt,
             now: now,
             liveWindow: PollPolicy.for(provider).liveWindow
         )
+        return snapshot.source == .claudeWeeklyCache && freshness == .live ? .recent : freshness
     }
 
     /// Providers drawn in the menu bar: selected ones that are set up or have data.
@@ -221,6 +226,9 @@ final class UsageStore: ObservableObject {
     }
 
     func disconnectClaude() {
+        UserDefaults.standard.removeObject(forKey: Self.weeklyPauseKey)
+        UserDefaults.standard.removeObject(forKey: Self.lastValueKey(.claude))
+        update(.claude) { $0.snapshot = nil }
         settings.claudeConnected = false
         claude.setKeychainAllowed(false)
         update(.claude) { $0.connection = .needsSetup(.claudeNotConnected) }
@@ -354,6 +362,7 @@ final class UsageStore: ObservableObject {
 
         do {
             let snapshot = try await claude.read(now: Date())
+            if settings.claudeConnected { rememberWeeklyPause(snapshot) }
             apply(snapshot, to: .claude, countsAsPoll: true)
             let warning = claude.writeBackProblem
             update(.claude) {
@@ -391,13 +400,78 @@ final class UsageStore: ObservableObject {
                 state.poll.lastChangeAt = Date()
             }
         }
+        if countsAsPoll, incoming.source.isActiveAccountQuery { rememberLastValue(incoming, for: provider) }
         now = Date()
+    }
+
+    // MARK: - Last good value
+
+    /// The last account value survives a relaunch, so a server that is
+    /// slowing requests down (429) right after launch shows the saved value
+    /// ("12분 전 저장됨") instead of nothing. Newer values always win.
+    private static func lastValueKey(_ provider: Provider) -> String { "lastValue.\(provider.rawValue)" }
+
+    private func rememberLastValue(_ snapshot: UsageSnapshot, for provider: Provider) {
+        guard let data = try? JSONEncoder().encode(snapshot) else { return }
+        UserDefaults.standard.set(data, forKey: Self.lastValueKey(provider))
+    }
+
+    private func restoreLastValues() {
+        for provider in Provider.allCases {
+            guard provider != .claude || settings.claudeConnected,
+                  let data = UserDefaults.standard.data(forKey: Self.lastValueKey(provider)),
+                  let snapshot = try? JSONDecoder().decode(UsageSnapshot.self, from: data),
+                  Date().timeIntervalSince(snapshot.observedAt) < 8 * 86_400 else { continue }
+            apply(snapshot, to: provider, countsAsPoll: false)
+        }
+    }
+
+    /// What a pixel pal shows for a service: remaining quota of the two
+    /// headline rows; a used-up or paused limit sleeps, no value waits.
+    func palMood(for provider: Provider) -> (mood: PalMood, stale: Bool) {
+        guard let snapshot = state(for: provider).snapshot, let freshness = freshness(for: provider) else {
+            return (PalMood(session: 0, weekly: 0, waiting: true), false)
+        }
+        let lines = UsageDisplay.headlineLines(for: snapshot, freshness: freshness, now: now)
+        guard let first = lines.first else { return (PalMood(session: 0, weekly: 0, waiting: true), false) }
+        let second = lines.count > 1 ? lines[1] : first
+        let paused = lines.contains(where: \.isPaused)
+        let session = first.remainingPercent, weekly = second.remainingPercent
+        if session == nil && weekly == nil && !paused {
+            return (PalMood(session: 0, weekly: 0, waiting: true), false)
+        }
+        var mood = PalMood(session: paused ? 0 : session ?? 0, weekly: weekly ?? 0,
+                           sleeping: paused || session == 0 || weekly == 0)
+        mood.activity = activityLevel[provider] ?? 0
+        return (mood, lines.contains { $0.level == .stale })
     }
 
     // MARK: - Local sources
 
+    private static let weeklyPauseKey = "claudeWeeklyPause"
+
+    // Keep only the observation and reset timestamps across app restarts.
+    private func rememberWeeklyPause(_ snapshot: UsageSnapshot) {
+        guard let weekly = snapshot.weekly, weekly.usedPercent >= 100,
+              let reset = weekly.resetsAt, reset > Date() else {
+            UserDefaults.standard.removeObject(forKey: Self.weeklyPauseKey)
+            return
+        }
+        UserDefaults.standard.set(["observed": snapshot.observedAt.timeIntervalSince1970,
+                                   "reset": reset.timeIntervalSince1970], forKey: Self.weeklyPauseKey)
+    }
+
     private func loadLocalSources() {
+        restoreLastValues()
         loadCodexLog()
+        if settings.claudeConnected,
+           let cache = UserDefaults.standard.dictionary(forKey: Self.weeklyPauseKey),
+           let observed = cache["observed"] as? Double, let reset = cache["reset"] as? Double,
+           observed <= Date().timeIntervalSince1970, reset > Date().timeIntervalSince1970 {
+            let weekly = UsageWindow(kind: .weekly, usedPercent: 100, resetsAt: Date(timeIntervalSince1970: reset))
+            apply(UsageSnapshot(provider: .claude, windows: [weekly], source: .claudeWeeklyCache,
+                                observedAt: Date(timeIntervalSince1970: observed)), to: .claude, countsAsPoll: false)
+        }
         loadBridge()
         lastCodexLogChange = codexLog.newestModificationDate()
         lastBridgeChange = bridge.bridgeFileModificationDate()
@@ -436,6 +510,13 @@ final class UsageStore: ObservableObject {
                 lastBridgeChange = bridgeChange
                 loadBridge()
                 kick(.claude)
+            }
+            if settings.menuBarStyle == .pals {
+                let meter = activityMeter
+                let levels = await Task.detached(priority: .utility) {
+                    Dictionary(uniqueKeysWithValues: Provider.allCases.map { ($0, meter.level($0)) })
+                }.value
+                if levels != activityLevel { activityLevel = levels }
             }
         }
     }

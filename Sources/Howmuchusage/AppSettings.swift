@@ -3,7 +3,7 @@ import UsageCore
 
 enum AppInfo {
     static var version: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.1.2-dev"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.2.0-dev"
     }
 }
 
@@ -49,11 +49,33 @@ enum MenuBarSize: String, CaseIterable, Identifiable {
     }
 }
 
+/// What the menu bar item draws.
+enum MenuBarStyle: String, CaseIterable, Identifiable {
+    /// The original two-row battery bars with numbers.
+    case bars
+    /// Pixel characters whose bodies are the gauges.
+    case pals
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .bars: return "Bars"
+        case .pals: return "Pixel pals"
+        }
+    }
+}
+
 @MainActor
 final class AppSettings: ObservableObject {
     private enum Key {
         static let displayMode = "displayMode"
         static let menuBarSize = "menuBarSize"
+        static let menuBarStyle = "menuBarStyle"
+        static let claudePal = "claudePal"
+        static let codexPal = "codexPal"
+        static let reduceMotion = "reduceMotion"
+        static let palNumbers = "palNumbers"
         static let claudeConnected = "claudeConnected"
         // Renamed so everyone starts with renewal off: the first Keychain
         // write-back (via `security -i`) truncated logins longer than ~2 KB.
@@ -70,6 +92,32 @@ final class AppSettings: ObservableObject {
 
     @Published var menuBarSize: MenuBarSize {
         didSet { defaults.set(menuBarSize.rawValue, forKey: Key.menuBarSize) }
+    }
+
+    @Published var menuBarStyle: MenuBarStyle {
+        didSet { defaults.set(menuBarStyle.rawValue, forKey: Key.menuBarStyle) }
+    }
+
+    @Published var claudePal: PalKind {
+        didSet { defaults.set(claudePal.rawValue, forKey: Key.claudePal) }
+    }
+
+    @Published var codexPal: PalKind {
+        didSet { defaults.set(codexPal.rawValue, forKey: Key.codexPal) }
+    }
+
+    /// Hold the pals still even when the system allows motion.
+    @Published var reduceMotion: Bool {
+        didSet { defaults.set(reduceMotion, forKey: Key.reduceMotion) }
+    }
+
+    /// Percentages beside the pals: Claude's on the left, Codex's on the right.
+    @Published var palNumbers: Bool {
+        didSet { defaults.set(palNumbers, forKey: Key.palNumbers) }
+    }
+
+    func pal(for provider: Provider) -> PalKind {
+        provider == .claude ? claudePal : codexPal
     }
 
     /// The user agreed to let the app read Claude Code's login from Keychain.
@@ -90,6 +138,11 @@ final class AppSettings: ObservableObject {
         self.defaults = defaults
         displayMode = DisplayMode(rawValue: defaults.string(forKey: Key.displayMode) ?? "") ?? .both
         menuBarSize = MenuBarSize(rawValue: defaults.string(forKey: Key.menuBarSize) ?? "") ?? .auto
+        menuBarStyle = MenuBarStyle(rawValue: defaults.string(forKey: Key.menuBarStyle) ?? "") ?? .bars
+        claudePal = PalKind(rawValue: defaults.string(forKey: Key.claudePal) ?? "") ?? .fox
+        codexPal = PalKind(rawValue: defaults.string(forKey: Key.codexPal) ?? "") ?? .cat
+        reduceMotion = defaults.bool(forKey: Key.reduceMotion)
+        palNumbers = defaults.bool(forKey: Key.palNumbers)
         claudeConnected = defaults.bool(forKey: Key.claudeConnected)
         claudeAutoRefresh = defaults.object(forKey: Key.claudeAutoRefresh) as? Bool ?? false
         codexPath = defaults.string(forKey: Key.codexPath)

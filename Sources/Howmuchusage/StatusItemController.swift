@@ -9,6 +9,10 @@ final class StatusItemController: NSObject {
     private let store: UsageStore
     private let statusItem: NSStatusItem
     private let statusView: UsageStatusView
+    private let palView: PalStatusView
+    private let pals = PalAnimator()
+    private var palTimer: Timer?
+    private var palTimerInterval: TimeInterval = 0
     private let popover = NSPopover()
     private var cancellables = Set<AnyCancellable>()
     private var observers: [NSObjectProtocol] = []
@@ -27,15 +31,19 @@ final class StatusItemController: NSObject {
         self.store = store
         statusItem = NSStatusBar.system.statusItem(withLength: UsageStatusView.width(forBlocks: 2))
         statusView = UsageStatusView(frame: NSRect(x: 0, y: 0, width: UsageStatusView.width(forBlocks: 2), height: NSStatusBar.system.thickness))
+        palView = PalStatusView(frame: statusView.frame)
         super.init()
 
         statusView.onClick = { [weak self] in self?.togglePopover() }
+        palView.onClick = { [weak self] in self?.togglePopover() }
         if let button = statusItem.button {
             button.title = ""
             button.image = nil
-            button.addSubview(statusView)
-            statusView.frame = button.bounds
-            statusView.autoresizingMask = [.width, .height]
+            for view in [statusView, palView] as [NSView] {
+                button.addSubview(view)
+                view.frame = button.bounds
+                view.autoresizingMask = [.width, .height]
+            }
         }
 
         popover.behavior = .transient
@@ -58,6 +66,8 @@ final class StatusItemController: NSObject {
     // MARK: - Auto size
 
     private var isCompact: Bool {
+        // Pals are already smaller than the compact numbers.
+        if store.settings.menuBarStyle == .pals { return false }
         switch store.settings.menuBarSize {
         case .full: return false
         case .compact: return true
@@ -216,20 +226,32 @@ final class StatusItemController: NSObject {
     }
 
     private func render() {
+        let summary = tooltip()
+        statusItem.button?.toolTip = summary
+        // The item is drawn by hand, so without this VoiceOver has nothing to read.
+        statusItem.button?.setAccessibilityLabel("Howmuchusage. " + summary.replacingOccurrences(of: "\n", with: ". "))
+
+        let usePals = store.settings.menuBarStyle == .pals
+        statusView.isHidden = usePals
+        palView.isHidden = !usePals
+        if usePals {
+            renderPals()
+            return
+        }
+        stopPalTimer()
         let now = store.now
         let blocks = store.visibleProviders.map { provider -> UsageStatusView.Block in
             let state = store.state(for: provider)
             guard let snapshot = state.snapshot, let freshness = store.freshness(for: provider) else {
                 return UsageStatusView.Block(tag: provider.shortTag, rows: [nil, nil])
             }
-            let session = snapshot.session.map { UsageDisplay.line(for: $0, freshness: freshness, now: now) }
-            let weekly = snapshot.weekly.map { UsageDisplay.line(for: $0, freshness: freshness, now: now) }
-            if session != nil || weekly != nil {
-                return UsageStatusView.Block(tag: provider.shortTag, rows: [session, weekly])
+            let lines = UsageDisplay.headlineLines(for: snapshot, freshness: freshness, now: now)
+            if snapshot.session != nil || snapshot.weekly != nil {
+                let session = lines.count == 1 && snapshot.session == nil ? nil : lines.first
+                return UsageStatusView.Block(tag: provider.shortTag, rows: [session, snapshot.weekly == nil ? nil : lines.last])
             }
             // A plan without 5h/1w windows (Codex Free: one 30-day window)
             // shows what it has; an unused row stays blank instead of `1w --`.
-            let lines = UsageDisplay.headlineLines(for: snapshot, freshness: freshness, now: now)
             guard !lines.isEmpty else {
                 return UsageStatusView.Block(tag: provider.shortTag, rows: [nil, nil])
             }
@@ -242,10 +264,76 @@ final class StatusItemController: NSObject {
         if statusItem.length != width { statusItem.length = width }
         statusView.compact = compact
         statusView.blocks = blocks
-        let summary = tooltip()
-        statusItem.button?.toolTip = summary
-        // The item is drawn by hand, so without this VoiceOver has nothing to read.
-        statusItem.button?.setAccessibilityLabel("Howmuchusage. " + summary.replacingOccurrences(of: "\n", with: ". "))
+    }
+
+    // MARK: - Pixel pals
+
+    private func renderPals() {
+        let providers = store.visibleProviders
+        pals.update(providers.map { provider in
+            let (mood, stale) = store.palMood(for: provider)
+            return PalAnimator.Pal(provider: provider, kind: store.settings.pal(for: provider), mood: mood, stale: stale)
+        })
+        // Optional numbers sit outside the pair: Claude's on the left, Codex's on the right.
+        let showNumbers = store.settings.palNumbers
+        palView.numbers = showNumbers ? Dictionary(uniqueKeysWithValues: providers.map { ($0, palNumbers(for: $0)) }) : [:]
+        palView.numbersLeft = showNumbers && providers.contains(.claude)
+        palView.numbersRight = showNumbers && providers.contains(.codex)
+        let digits = CGFloat((palView.numbersLeft ? 1 : 0) + (palView.numbersRight ? 1 : 0)) * PalStatusView.numbersWidth
+        let width = CGFloat(PixelPals.pairWidth(count: providers.count) + 4) + digits
+        if statusItem.length != width { statusItem.length = width }
+        drawPals()
+        schedulePalTimer()
+    }
+
+    /// Top: 5 hours, bottom: week, in the colors the bars use.
+    private func palNumbers(for provider: Provider) -> [PalStatusView.Number] {
+        guard let snapshot = store.state(for: provider).snapshot, let freshness = store.freshness(for: provider) else {
+            return [.init(text: "--", level: .stale), .init(text: "--", level: .stale)]
+        }
+        let lines = UsageDisplay.headlineLines(for: snapshot, freshness: freshness, now: store.now)
+        guard let first = lines.first else { return [.init(text: "--", level: .stale), .init(text: "--", level: .stale)] }
+        return [first, lines.count > 1 ? lines[1] : first].map { line in
+            if line.isPaused { return .init(text: "Ⅱ", level: .critical) }
+            return .init(text: line.remainingPercent.map { "\($0)%" } ?? "--", level: line.level)
+        }
+    }
+
+    private func drawPals() {
+        palView.content = pals.content(now: Date())
+    }
+
+    private var reduceMotion: Bool {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || store.settings.reduceMotion
+    }
+
+    private func schedulePalTimer() {
+        guard !reduceMotion else {
+            pals.still = true
+            stopPalTimer()
+            return
+        }
+        pals.still = false
+        let interval = pals.tickInterval
+        guard palTimer == nil || abs(interval - palTimerInterval) > 0.001 else { return }
+        stopPalTimer()
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                if self.pals.tick(now: Date()) { self.drawPals() }
+                if abs(self.pals.tickInterval - self.palTimerInterval) > 0.001 { self.schedulePalTimer() }
+            }
+        }
+        timer.tolerance = interval * 0.1
+        RunLoop.main.add(timer, forMode: .common)
+        palTimer = timer
+        palTimerInterval = interval
+    }
+
+    private func stopPalTimer() {
+        palTimer?.invalidate()
+        palTimer = nil
+        palTimerInterval = 0
     }
 
     /// Same values the menu bar draws: a window whose reset has passed reads
@@ -259,7 +347,7 @@ final class StatusItemController: NSObject {
             }
             let lines = UsageDisplay.headlineLines(for: snapshot, freshness: freshness, now: now)
                 .map { line in
-                    line.remainingPercent.map { "\(line.label) \($0)% left" } ?? "\(line.label) unknown"
+                    "\(line.label) \(line.detailText)"
                 }
                 .joined(separator: ", ")
             return "\(provider.displayName): \(lines) · \(UsageFormat.age(since: snapshot.observedAt, now: now))"
@@ -339,6 +427,13 @@ final class UsageStatusView: NSView {
         let rowY = CGFloat(row) * rowHeight
         let textY = rowY + max(0, (rowHeight - 8.5) / 2)
 
+        if let line, line.isPaused {
+            let color = Self.color(for: line.level)
+            drawText(compact ? "Paused" : "\(line.displayLabel)  Paused",
+                     rect: NSRect(x: originX, y: textY, width: compact ? Self.compactRowsWidth : Self.rowsWidth, height: 8.5),
+                     fontSize: compact ? 6 : 7.2, weight: .bold, color: color, alignment: compact ? .right : .left)
+            return
+        }
         if compact {
             // Row order (top 5h, bottom 1w) carries the meaning; color carries the level.
             let text: String
@@ -417,5 +512,169 @@ final class UsageStatusView: NSView {
             .foregroundColor: color,
             .paragraphStyle: paragraph
         ])
+    }
+}
+
+/// Frame counters, blinks and the occasional scene for the pixel pals.
+@MainActor
+final class PalAnimator {
+    struct Pal: Equatable {
+        let provider: Provider
+        let kind: PalKind
+        var mood: PalMood
+        let stale: Bool
+    }
+
+    private(set) var pals: [Pal] = []
+    /// Reduce Motion: hold the first frame, no scenes.
+    var still = false
+    private var frames: [Provider: Int] = [:]
+    private var lastStep: [Provider: Date] = [:]
+    private var blinkUntil: [Provider: Date] = [:]
+    private var nextBlink: [Provider: Date] = [:]
+    private var scene: (PalScene, start: Date)?
+    private var nextScene = Date().addingTimeInterval(.random(in: 20...40))
+
+    func update(_ pals: [Pal]) { self.pals = pals }
+
+    private var awake: Bool { pals.count == 2 && pals.allSatisfy { !$0.mood.sleeping && !$0.mood.waiting } }
+
+    /// The timer runs as fast as the liveliest pal needs.
+    var tickInterval: TimeInterval {
+        if scene != nil { return 0.1 }
+        let fastest = pals.map { PalActivity.frameInterval(level: $0.mood.activity, sleeping: $0.mood.sleeping) }.min() ?? 0.65
+        return min(fastest, 0.65)
+    }
+
+    /// Advances what is due; true when the picture changed.
+    func tick(now: Date) -> Bool {
+        guard !still else { return false }
+        var changed = false
+        for pal in pals {
+            let interval = PalActivity.frameInterval(level: pal.mood.activity, sleeping: pal.mood.sleeping)
+            if now.timeIntervalSince(lastStep[pal.provider] ?? .distantPast) >= interval * 0.95 {
+                frames[pal.provider, default: 0] += 1
+                lastStep[pal.provider] = now
+                changed = true
+            }
+            if now >= nextBlink[pal.provider] ?? .distantPast {
+                blinkUntil[pal.provider] = now.addingTimeInterval(0.15)
+                nextBlink[pal.provider] = now.addingTimeInterval(.random(in: 3...7))
+                changed = true
+            }
+        }
+        if let current = scene, now.timeIntervalSince(current.start) > current.0.duration {
+            scene = nil
+            nextScene = now.addingTimeInterval(.random(in: 30...60))
+            changed = true
+        } else if scene == nil, now >= nextScene {
+            if awake {
+                scene = (PalScene.allCases.randomElement() ?? .boop, now)
+            } else {
+                nextScene = now.addingTimeInterval(.random(in: 30...60))
+            }
+        }
+        return changed || scene != nil
+    }
+
+    func content(now: Date) -> PalStatusView.Content {
+        let moods = pals.map { pal -> (kind: PalKind, mood: PalMood) in
+            var mood = pal.mood
+            mood.frame = still ? 0 : frames[pal.provider, default: 0]
+            mood.blinking = !still && now < blinkUntil[pal.provider] ?? .distantPast
+            return (pal.kind, mood)
+        }
+        let active = still ? nil : scene
+        let progress = active.map { now.timeIntervalSince($0.start) / $0.0.duration } ?? 0
+        return PalStatusView.Content(
+            pixels: PixelPals.pixels(for: moods, scene: active?.0, progress: progress),
+            providers: pals.map(\.provider),
+            waiting: pals.map(\.mood.waiting),
+            stale: pals.map(\.stale)
+        )
+    }
+}
+
+/// Paints pal pixels at one point per pixel, centered in the menu bar.
+final class PalStatusView: NSView {
+    struct Content: Equatable {
+        var pixels: [PalPixel] = []
+        var providers: [Provider] = []
+        var waiting: [Bool] = []
+        var stale: [Bool] = []
+    }
+
+    var content = Content() {
+        didSet { if content != oldValue { needsDisplay = true } }
+    }
+
+    struct Number: Equatable {
+        let text: String
+        let level: UsageLevel
+    }
+
+    static let numbersWidth: CGFloat = 24
+
+    var numbers: [Provider: [Number]] = [:] {
+        didSet { if numbers != oldValue { needsDisplay = true } }
+    }
+    var numbersLeft = false {
+        didSet { if numbersLeft != oldValue { needsDisplay = true } }
+    }
+    var numbersRight = false {
+        didSet { if numbersRight != oldValue { needsDisplay = true } }
+    }
+
+    var onClick: (() -> Void)?
+
+    override var isFlipped: Bool { true }
+    override func mouseDown(with event: NSEvent) { onClick?() }
+    override func rightMouseDown(with event: NSEvent) { onClick?() }
+    override func viewDidChangeEffectiveAppearance() { needsDisplay = true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        let originX = 2 + (numbersLeft ? Self.numbersWidth : 0)
+        drawNumbers()
+        let originY = floor((bounds.height - CGFloat(PixelPals.height)) / 2)
+        // The menu bar follows the wallpaper; outlines flip to stay visible.
+        let darkBar = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        for pixel in content.pixels {
+            let slot = pixel.slot >= 0 && pixel.slot < content.providers.count ? pixel.slot : 0
+            let provider = content.providers.indices.contains(slot) ? content.providers[slot] : .claude
+            let waiting = pixel.slot >= 0 && content.waiting.indices.contains(slot) && content.waiting[slot]
+            let stale = pixel.slot >= 0 && content.stale.indices.contains(slot) && content.stale[slot]
+            let rgb = PalPalette.rgb(pixel.ink, provider: provider, waiting: waiting, darkBar: darkBar)
+            NSColor(
+                srgbRed: CGFloat((rgb >> 16) & 0xFF) / 255,
+                green: CGFloat((rgb >> 8) & 0xFF) / 255,
+                blue: CGFloat(rgb & 0xFF) / 255,
+                alpha: stale ? 0.55 : 1
+            ).setFill()
+            NSRect(x: originX + CGFloat(pixel.x), y: originY + CGFloat(pixel.y),
+                   width: CGFloat(pixel.width), height: CGFloat(pixel.height)).fill()
+        }
+    }
+
+    /// Two small rows like the compact bars: same font, color only when it matters.
+    private func drawNumbers() {
+        let rowHeight = bounds.height / 2
+        let sides: [(Provider, Bool)] = [(.claude, numbersLeft), (.codex, numbersRight)]
+        for (provider, shown) in sides where shown {
+            guard let rows = numbers[provider] else { continue }
+            let left = provider == .claude
+            let x = left ? 1 : bounds.width - Self.numbersWidth - 1
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.alignment = left ? .right : .left
+            for (index, number) in rows.prefix(2).enumerated() {
+                let color: NSColor = number.level == .good ? .labelColor : UsageStatusView.color(for: number.level)
+                let y = CGFloat(index) * rowHeight + max(0, (rowHeight - 8.5) / 2)
+                number.text.draw(in: NSRect(x: x, y: y, width: Self.numbersWidth - 2, height: 8.5), withAttributes: [
+                    .font: NSFont.monospacedDigitSystemFont(ofSize: 7.4, weight: .bold),
+                    .foregroundColor: color,
+                    .paragraphStyle: paragraph
+                ])
+            }
+        }
     }
 }

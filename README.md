@@ -5,17 +5,30 @@ you have left — updated automatically, no matter where you use them (Mac,
 web, iPhone, iPad).
 
 <p align="center">
-  <img src="docs/images/menubar-closeup.png" alt="Howmuchusage in the macOS menu bar: Claude (CL) 5h 93% and 1w 0% left, Codex (CX) 5h 2% and 1w 85% left" width="450">
+  <img src="docs/images/menubar-pals.png" alt="Howmuchusage pixel pals in the macOS menu bar: Claude 68% and 95% left on the left, a snail for Claude and one for Codex, Codex 0% and 73% left on the right" width="316">
 </p>
 
 <p align="center">
-  <img src="docs/images/menubar-full.png" alt="Howmuchusage sitting next to other menu bar items on a Mac" width="920">
+  <img src="docs/images/popover.png" alt="The popover: Usage left, Claude Max 5h 68% (resets Fri 00:00) and 1w 95% (Thu 19:00), Codex Plus 5h 0% (21:48) and 1w 73% (Wed 23:32)" width="380">
 </p>
 
-`CL` is Claude and `CX` is Codex. Each block shows the 5-hour session (`5h`)
-and weekly (`1w`) quota. In the screenshot, Claude's weekly quota is used up
-(0%) while its session still has 93% left, and Codex has 2% of its session left
-with 85% of the week remaining.
+**Pixel pals** (Settings › Style) are small pixel characters whose bodies are
+the gauges: the upper gauge is the 5-hour session, the lower one the week.
+Pick a fox, long cat, whale or snail for each service (click the pal in the
+popover). Apricot is Claude, sky blue is Codex. They breathe while idle,
+walk while Codex or Claude Code works on this Mac, run when busy, and sleep
+when a limit is used up. Turn on numbers to see the percentages beside them.
+
+<p align="center">
+  <img src="docs/images/pixel-pals-skins.png" alt="The four pals (fox, long cat, whale, snail) in Claude and Codex colors on a dark and a light menu bar" width="380">
+</p>
+
+Prefer the original look? **Bars** shows each service as `5h` and `1w` rows
+with the percent left and a thin battery bar (`CL` = Claude, `CX` = Codex):
+
+<p align="center">
+  <img src="docs/images/menubar-closeup.png" alt="Bars style: Claude (CL) 5h 93% and 1w 0% left, Codex (CX) 5h 2% and 1w 85% left" width="450">
+</p>
 
 Numbers are always **remaining** quota. Green by default, yellow at 10% left,
 red at 5% left, gray when the value is too old to trust.
@@ -39,8 +52,8 @@ yet, so the script clears the download flag that would otherwise block the
 first launch.
 
 Manual download:
-[Howmuchusage-2.1.2-universal-macos.zip](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.1.2-universal-macos.zip)
-([SHA-256](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.1.2-universal-macos.zip.sha256)).
+[Howmuchusage-2.2.0-universal-macos.zip](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.2.0-universal-macos.zip)
+([SHA-256](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.2.0-universal-macos.zip.sha256)).
 A zip downloaded in a browser keeps the download flag, so macOS refuses the
 first launch ("Apple could not verify…"). After moving the app to
 `/Applications`, either run
@@ -57,9 +70,23 @@ Security.
   - Claude per-model weekly caps (for example *Weekly · Fable*),
   - Claude cloud session credits (`$235.28 of $250 left · expires in …`),
   - Codex credits when the account has them.
-- Display mode (Both / Claude / Codex), menu bar Size (Auto / Full /
-  Compact — Auto shrinks when macOS would hide the item behind the notch),
-  Launch at Login, and links to the official usage pages.
+- **Pixel pals** (Settings › Style): instead of bars, a small pixel
+  character per service whose body is the gauge — upper gauge 5 hours,
+  lower gauge the week. Pick a fox, long cat, whale or snail for Claude and
+  for Codex. They breathe while idle, walk while Codex or Claude Code works
+  on this Mac and run when busy (from the output-token counts in the local
+  logs; counts only), sleep when a limit is used up, and sometimes play
+  together. Optional numbers beside them: Claude's on the left, Codex's on
+  the right.
+- The popover has a short usage list (click a service for per-model limits
+  and the source) and a separate settings screen behind ⚙: display
+  (Both / Claude / Codex), style, pals, numbers, reduce motion or compact
+  size, Launch at Login, accounts and diagnostics. It follows the Mac's
+  language (Korean or English).
+- The last account value is kept across relaunches, so a server that is
+  slowing requests down right after launch shows the saved value.
+- Updating: there is no automatic update yet. Run the install command again
+  to get a new version.
 
 ## How it stays current on every device
 
