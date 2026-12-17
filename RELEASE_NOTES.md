@@ -1,5 +1,24 @@
 # Howmuchusage Release Notes
 
+## 2.2.0 (installed locally, not published yet)
+
+- **Pixel pals menu bar style.** Settings › Style › Pixel pals. Each service
+  gets a small pixel character whose body is the gauge: upper gauge 5 hours,
+  lower gauge the week. Choose fox, long cat, whale or snail for Claude and
+  for Codex. Bright edge on the fill, a halfway notch in the empty part, and
+  amber/red at 10%/5% left. Outlines turn light on a dark menu bar.
+- Pals rest (breathing, blinking) while idle, walk while Codex or Claude
+  Code works on this Mac and run when busy, from the output-token counts in
+  their local logs (counts only). A used-up or paused limit puts the pal to
+  sleep; an unknown value shows a gray pal with a question mark. Now and
+  then the two pals boop noses, play ball or race. Reduce Motion holds them
+  still.
+- **Fixed: Claude's session showed "100% left" while the weekly limit was
+  used up.** It now shows Paused until the week resets.
+- `howmuchusage-probe pals sheet.png` renders every skin and state;
+  `howmuchusage-probe activity` prints the local activity level.
+
+
 ## 2.1.2
 
 - **Fixed: Claude numbers jumping up and down with many Claude Code

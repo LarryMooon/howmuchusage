@@ -784,3 +784,38 @@ func temporaryDirectory() throws -> URL {
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     return url
 }
+
+final class LocalActivityMeterTests: XCTestCase {
+    func testCountsRecentGrowthAndDeduplicatesResponses() throws {
+        let root = try temporaryDirectory()
+        let now = Date()
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        func stamp(_ seconds: TimeInterval) -> String { iso.string(from: now.addingTimeInterval(-seconds)) }
+
+        let parts = Calendar(identifier: .gregorian).dateComponents(in: .current, from: now)
+        let codexDay = root.appendingPathComponent("codex")
+            .appendingPathComponent(String(format: "%04d/%02d/%02d", parts.year!, parts.month!, parts.day!))
+        try FileManager.default.createDirectory(at: codexDay, withIntermediateDirectories: true)
+        let codex = [
+            (300.0, 1_000), (90.0, 1_400), (30.0, 2_600),
+        ].map { #"{"timestamp":"\#(stamp($0.0))","payload":{"type":"token_count","info":{"total_token_usage":{"output_tokens":\#($0.1)}}}}"# }
+        try (codex.joined(separator: "\n") + "\n").write(to: codexDay.appendingPathComponent("rollout.jsonl"), atomically: true, encoding: .utf8)
+
+        let project = root.appendingPathComponent("claude/project")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        let claude = [
+            #"{"timestamp":"\#(stamp(400))","message":{"id":"old","usage":{"output_tokens":9000}}}"#,
+            #"{"timestamp":"\#(stamp(60))","message":{"id":"a","usage":{"output_tokens":300}}}"#,
+            #"{"timestamp":"\#(stamp(59))","message":{"id":"a","usage":{"output_tokens":300}}}"#,
+            #"{"timestamp":"\#(stamp(20))","message":{"id":"b","usage":{"output_tokens":50}}}"#,
+        ]
+        try (claude.joined(separator: "\n") + "\n").write(to: project.appendingPathComponent("s.jsonl"), atomically: true, encoding: .utf8)
+
+        let meter = LocalActivityMeter(codexRoot: root.appendingPathComponent("codex"), claudeRoot: root.appendingPathComponent("claude"))
+        XCTAssertEqual(meter.outputTokens(.codex, window: 120, now: now), 1_600, "growth since the last total before the window")
+        XCTAssertEqual(meter.outputTokens(.claude, window: 120, now: now), 350, "one count per response")
+        XCTAssertEqual(meter.level(.codex, now: now), 1)
+        XCTAssertEqual(LocalActivityMeter(codexRoot: root, claudeRoot: root).outputTokens(.claude, now: now), 0)
+    }
+}

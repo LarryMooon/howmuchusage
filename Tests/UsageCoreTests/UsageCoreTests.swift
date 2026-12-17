@@ -587,3 +587,77 @@ func fixture(_ name: String) throws -> Data {
     let url = try XCTUnwrap(Bundle.module.url(forResource: name, withExtension: nil, subdirectory: "Fixtures"))
     return try Data(contentsOf: url)
 }
+
+final class PixelPalsTests: XCTestCase {
+    private let moods: [PalMood] = [
+        PalMood(session: 78, weekly: 42),
+        PalMood(session: 8, weekly: 4),
+        PalMood(session: 0, weekly: 0, sleeping: true),
+        PalMood(session: 0, weekly: 0, waiting: true),
+        PalMood(session: 100, weekly: 100, activity: 2, frame: 3),
+        PalMood(session: 64, weekly: 87, activity: 1, frame: 1, blinking: true),
+    ]
+
+    func testEverySkinStaysInsideItsGridInEveryState() {
+        for kind in PalKind.allCases {
+            for mood in moods {
+                for mirrored in [false, true] {
+                    let pixels = PixelPals.pixels(kind, mood: mood, mirrored: mirrored)
+                    XCTAssertFalse(pixels.isEmpty, "\(kind)")
+                    for pixel in pixels {
+                        XCTAssertGreaterThanOrEqual(pixel.x, -1, "\(kind) \(pixel)")
+                        XCTAssertLessThanOrEqual(pixel.x + pixel.width, PixelPals.width + 1, "\(kind) \(pixel)")
+                        XCTAssertGreaterThanOrEqual(pixel.y, -2, "\(kind) \(pixel)")
+                        XCTAssertLessThanOrEqual(pixel.y + pixel.height, PixelPals.height, "\(kind) \(pixel)")
+                    }
+                }
+            }
+        }
+    }
+
+    func testStateMarksShowUp() {
+        for kind in PalKind.allCases {
+            let inks = { (mood: PalMood) in Set(PixelPals.pixels(kind, mood: mood).map(\.ink)) }
+            XCTAssertTrue(inks(PalMood(session: 0, weekly: 0, sleeping: true)).contains(.sleepZ), "\(kind) sleeps")
+            XCTAssertTrue(inks(PalMood(session: 0, weekly: 0, waiting: true)).contains(.question), "\(kind) waits")
+            let low = inks(PalMood(session: 8, weekly: 4))
+            XCTAssertTrue(low.contains(.sweatDark), "\(kind) worries when low")
+            XCTAssertTrue(low.contains(.warning) || low.contains(.critical), "\(kind) keeps the warning color")
+            XCTAssertFalse(inks(PalMood(session: 78, weekly: 42)).contains(.critical), "\(kind)")
+        }
+    }
+
+    /// The tails are the gauges: the share of filled columns follows the percent.
+    func testFoxTailFillMatchesRemaining() {
+        for remaining in [0, 10, 50, 78, 100] {
+            let pixels = PixelPals.pixels(.fox, mood: PalMood(session: remaining, weekly: 100))
+            // The upper tail is 17 columns (x 4...20), each a 3-pixel cell at row 5.
+            let filled = Set(pixels.filter { $0.y == 5 && $0.height == 3 && $0.width == 1 && $0.x <= 20 && $0.x >= 4 &&
+                [.main, .light, .warning, .critical].contains($0.ink) }.map(\.x))
+            XCTAssertEqual(filled.count, max(remaining > 0 ? 1 : 0, Int((Double(17 * remaining) / 100 + 0.5).rounded(.down))), "\(remaining)%")
+        }
+    }
+
+    func testPairFacesEachOtherAndScenesAddProps() {
+        let pair = [(kind: PalKind.fox, mood: PalMood(session: 78, weekly: 42)), (kind: PalKind.cat, mood: PalMood(session: 64, weekly: 87))]
+        let plain = PixelPals.pixels(for: pair)
+        XCTAssertEqual(Set(plain.map(\.slot)), [0, 1])
+        XCTAssertLessThanOrEqual(plain.map { $0.x + $0.width }.max() ?? 0, PixelPals.pairWidth(count: 2) + 1)
+        XCTAssertTrue(PixelPals.pixels(for: pair, scene: .boop, progress: 0.5).contains { $0.ink == .rose && $0.slot == -1 }, "heart")
+        XCTAssertTrue(PixelPals.pixels(for: pair, scene: .ball, progress: 0.2).contains { $0.ink == .gold }, "ball")
+        XCTAssertEqual(PixelPals.pixels(for: [pair[0]]).map(\.slot).max(), 0)
+    }
+
+    func testOutlineFollowsTheMenuBar() {
+        XCTAssertNotEqual(PalPalette.rgb(.outline, provider: .claude, waiting: false, darkBar: true),
+                          PalPalette.rgb(.outline, provider: .claude, waiting: false, darkBar: false))
+        XCTAssertEqual(PalPalette.rgb(.ink, provider: .claude, waiting: false, darkBar: true), 0x272842, "eyes stay dark")
+    }
+
+    func testActivityLevels() {
+        XCTAssertEqual(PalActivity.level(tokensPerMinute: 0), 0)
+        XCTAssertEqual(PalActivity.level(tokensPerMinute: 300), 1)
+        XCTAssertEqual(PalActivity.level(tokensPerMinute: 3_081), 2)
+        XCTAssertLessThan(PalActivity.frameInterval(level: 2, sleeping: false), PalActivity.frameInterval(level: 0, sleeping: false))
+    }
+}

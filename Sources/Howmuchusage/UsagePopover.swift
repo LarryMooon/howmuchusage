@@ -346,13 +346,33 @@ struct SettingsSection: View {
             }
             .pickerStyle(.segmented)
 
-            Picker("Size", selection: $settings.menuBarSize) {
-                ForEach(MenuBarSize.allCases) { size in
-                    Text(size.title).tag(size)
+            Picker("Style", selection: $settings.menuBarStyle) {
+                ForEach(MenuBarStyle.allCases) { style in
+                    Text(style.title).tag(style)
                 }
             }
             .pickerStyle(.segmented)
-            .help("Auto shows full bars when they fit and switches to numbers only when macOS would hide the item.")
+            .help("Pixel pals: the body is the gauge. Upper gauge 5 hours, lower gauge the week.")
+
+            if settings.menuBarStyle == .pals {
+                HStack(spacing: 10) {
+                    Picker("Claude", selection: $settings.claudePal) {
+                        ForEach(PalKind.allCases) { Text($0.title).tag($0) }
+                    }
+                    Picker("Codex", selection: $settings.codexPal) {
+                        ForEach(PalKind.allCases) { Text($0.title).tag($0) }
+                    }
+                }
+                .help("Pals rest while idle, walk while Codex or Claude Code works on this Mac, and run when busy.")
+            } else {
+                Picker("Size", selection: $settings.menuBarSize) {
+                    ForEach(MenuBarSize.allCases) { size in
+                        Text(size.title).tag(size)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .help("Auto shows full bars when they fit and switches to numbers only when macOS would hide the item.")
+            }
 
             Toggle("Launch at Login", isOn: Binding(
                 get: { launchAtLogin },

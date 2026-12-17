@@ -59,6 +59,10 @@ final class UsageStore: ObservableObject {
     @Published private(set) var states: [Provider: ProviderState] = [.claude: ProviderState(), .codex: ProviderState()]
     /// Ticks so relative times, freshness and passed resets re-render.
     @Published private(set) var now = Date()
+    /// How hard each service works on this Mac right now (0 resting, 1 working,
+    /// 2 busy), from local output-token counts. Only read for the pixel pals.
+    @Published private(set) var activityLevel: [Provider: Int] = [:]
+    private let activityMeter = LocalActivityMeter()
 
     let settings: AppSettings
     private let codex: CodexProvider
@@ -461,6 +465,13 @@ final class UsageStore: ObservableObject {
                 lastBridgeChange = bridgeChange
                 loadBridge()
                 kick(.claude)
+            }
+            if settings.menuBarStyle == .pals {
+                let meter = activityMeter
+                let levels = await Task.detached(priority: .utility) {
+                    Dictionary(uniqueKeysWithValues: Provider.allCases.map { ($0, meter.level($0)) })
+                }.value
+                if levels != activityLevel { activityLevel = levels }
             }
         }
     }

@@ -6,15 +6,38 @@ import UsageProviders
 //
 //   howmuchusage-probe [all|codex|claude|local] [--json]
 //   howmuchusage-probe [codex|claude] --raw   (unparsed server response)
+//   howmuchusage-probe activity               (local output tokens, last 2 min)
+//   howmuchusage-probe pals [sheet.png]       (every pixel pal skin and state)
 
 let arguments = Array(CommandLine.arguments.dropFirst())
 let wantsJSON = arguments.contains("--json")
 let wantsRaw = arguments.contains("--raw")
 let target = arguments.first { !$0.hasPrefix("--") } ?? "all"
-let version = "2.1.2-probe"
+let version = "2.2.0-probe"
+
+if target == "activity" {
+    let meter = LocalActivityMeter()
+    for provider in Provider.allCases {
+        let tokens = meter.outputTokens(provider)
+        print("\(provider.displayName): \(tokens) output tokens in the last 2 min → level \(PalActivity.level(tokensPerMinute: tokens / 2))")
+    }
+    exit(0)
+}
+
+if target == "pals" {
+    let path = arguments.dropFirst().first { !$0.hasPrefix("--") } ?? "pixel-pals-sheet.png"
+    do {
+        try PalSheet.write(to: URL(fileURLWithPath: path))
+        print("wrote \(path)")
+        exit(0)
+    } catch {
+        print("could not write \(path): \(error)")
+        exit(1)
+    }
+}
 
 guard ["all", "codex", "claude", "local"].contains(target) else {
-    print("usage: howmuchusage-probe [all|codex|claude|local] [--json|--raw]")
+    print("usage: howmuchusage-probe [all|codex|claude|local|activity|pals] [--json|--raw]")
     exit(2)
 }
 
