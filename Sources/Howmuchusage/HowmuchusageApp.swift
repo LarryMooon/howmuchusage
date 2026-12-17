@@ -28,14 +28,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settings: AppSettings?
     private var store: UsageStore?
     private var statusController: StatusItemController?
+    private var updates: UpdateController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let settings = AppSettings()
         let store = UsageStore(settings: settings)
         self.settings = settings
         self.store = store
-        statusController = StatusItemController(store: store)
+        let updates = UpdateController(settings: settings)
+        self.updates = updates
+        let controller = StatusItemController(store: store, updates: updates)
+        statusController = controller
+        updates.canInstallNow = { [weak controller] in !(controller?.isShowingUsage ?? false) }
         store.start()
+        updates.start()
 
         // A menu-bar-only app has no window; open the popover once so a new
         // user can find it and connect accounts.

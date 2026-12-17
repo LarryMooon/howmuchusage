@@ -9,6 +9,7 @@ import UsageProviders
 struct UsagePopover: View {
     @ObservedObject var store: UsageStore
     @ObservedObject var settings: AppSettings
+    @ObservedObject var updates: UpdateController
     // `open Howmuchusage.app --args -HMUOpenSettings YES` starts on the
     // settings screen (launch argument only; used to check the screen).
     @State private var showSettings = UserDefaults.standard.bool(forKey: "HMUOpenSettings")
@@ -16,7 +17,7 @@ struct UsagePopover: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if showSettings {
-                SettingsScreen(store: store, settings: settings) { showSettings = false }
+                SettingsScreen(store: store, settings: settings, updates: updates) { showSettings = false }
             } else {
                 mainScreen
             }
@@ -66,6 +67,8 @@ struct UsagePopover: View {
                 if index > 0 { Divider() }
                 ServiceSection(store: store, settings: settings, provider: provider)
             }
+
+            UpdateBanner(updates: updates)
 
             let saved = savedNotes
             if !saved.isEmpty {
@@ -478,11 +481,52 @@ enum CodexLocator {
     }
 }
 
+/// Shown on the main screen only while there is something to act on or wait for.
+struct UpdateBanner: View {
+    @ObservedObject var updates: UpdateController
+
+    var body: some View {
+        switch updates.status {
+        case .available(let manifest):
+            HStack {
+                Image(systemName: "arrow.down.circle")
+                Text(UIText.t("새 버전 \(manifest.version)", "Version \(manifest.version) is available"))
+                Spacer()
+                Button(UIText.t("업데이트", "Update")) { updates.installAvailable() }
+                    .controlSize(.small)
+            }
+            .font(.system(size: 11))
+        case .downloading(let version), .installing(let version):
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.mini)
+                Text(UIText.t("\(version)(으)로 업데이트하는 중…", "Updating to \(version)…"))
+            }
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
+        default:
+            EmptyView()
+        }
+    }
+
+    static func statusLine(_ status: UpdateController.Status) -> String? {
+        switch status {
+        case .idle: return nil
+        case .checking: return UIText.t("확인 중…", "Checking…")
+        case .upToDate(let date):
+            return UIText.t("최신 버전 · \(UIText.age(since: date, now: Date())) 확인", "Up to date · checked \(UIText.age(since: date, now: Date()))")
+        case .available(let manifest): return UIText.t("새 버전 \(manifest.version)", "Version \(manifest.version) is available")
+        case .downloading(let version), .installing(let version): return UIText.t("\(version)(으)로 업데이트하는 중…", "Updating to \(version)…")
+        case .failed(let message): return UIText.t("업데이트 실패: ", "Update failed: ") + message
+        }
+    }
+}
+
 // MARK: - Settings screen
 
 struct SettingsScreen: View {
     @ObservedObject var store: UsageStore
     @ObservedObject var settings: AppSettings
+    @ObservedObject var updates: UpdateController
     let onBack: () -> Void
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var bridgeInstalled = false
@@ -541,6 +585,11 @@ struct SettingsScreen: View {
                     .help(UIText.t("끄면 자리가 모자랄 때만 자동으로 작아져요.", "When off, it shrinks only when the menu bar runs out of room."))
                 }
             }
+            SettingRow(UIText.t("자동 업데이트", "Update automatically")) {
+                Toggle("", isOn: $settings.autoUpdate).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                    .help(UIText.t("새 버전을 받아 확인한 뒤 설치하고 다시 열어요. 팝오버가 열려 있을 땐 기다려요.",
+                                   "Downloads, verifies and installs new versions, then reopens. Waits while the popover is open."))
+            }
             SettingRow(UIText.t("로그인 시 실행", "Launch at login"), divider: false) {
                 Toggle("", isOn: Binding(get: { launchAtLogin }, set: { setLaunchAtLogin($0) }))
                     .labelsHidden().toggleStyle(.switch).controlSize(.small)
@@ -576,7 +625,14 @@ struct SettingsScreen: View {
             }
             Disclosure(UIText.t("진단 정보", "Diagnostics"), open: $showDiagnostics) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(UIText.t("버전 \(AppInfo.version)", "Version \(AppInfo.version)"))
+                    HStack(spacing: 8) {
+                        Text(UIText.t("버전 \(AppInfo.version)", "Version \(AppInfo.version)"))
+                        Button(UIText.t("업데이트 확인", "Check for updates")) { updates.check(manual: true) }
+                            .buttonStyle(.link)
+                    }
+                    if let line = UpdateBanner.statusLine(updates.status) {
+                        Text(line)
+                    }
                     ForEach(Provider.allCases, id: \.self) { provider in
                         let state = store.state(for: provider)
                         if let snapshot = state.snapshot {

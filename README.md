@@ -85,8 +85,14 @@ Security.
   language (Korean or English).
 - The last account value is kept across relaunches, so a server that is
   slowing requests down right after launch shows the saved value.
-- Updating: there is no automatic update yet. Run the install command again
-  to get a new version.
+- **Automatic updates** (2.3.0 and later, Settings › Update automatically,
+  on by default): shortly after launch and every six hours the app reads
+  `Downloads/latest.json` — the same zip and SHA-256 the install command
+  uses — and when a newer version is there it downloads it, checks the
+  checksum and that it is Howmuchusage at that version, swaps the app and
+  reopens it. It waits while the popover is open. With the switch off, the
+  popover offers an "Update" button instead. Versions before 2.3.0 have no
+  updater: run the install command once.
 
 ## How it stays current on every device
 
