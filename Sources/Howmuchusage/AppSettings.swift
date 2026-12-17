@@ -3,7 +3,7 @@ import UsageCore
 
 enum AppInfo {
     static var version: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.2.0-dev"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.3.0-dev"
     }
 }
 
@@ -76,6 +76,7 @@ final class AppSettings: ObservableObject {
         static let codexPal = "codexPal"
         static let reduceMotion = "reduceMotion"
         static let palNumbers = "palNumbers"
+        static let autoUpdate = "autoUpdate"
         static let claudeConnected = "claudeConnected"
         // Renamed so everyone starts with renewal off: the first Keychain
         // write-back (via `security -i`) truncated logins longer than ~2 KB.
@@ -116,6 +117,11 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(palNumbers, forKey: Key.palNumbers) }
     }
 
+    /// Download and install new versions by itself (relaunches the app).
+    @Published var autoUpdate: Bool {
+        didSet { defaults.set(autoUpdate, forKey: Key.autoUpdate) }
+    }
+
     func pal(for provider: Provider) -> PalKind {
         provider == .claude ? claudePal : codexPal
     }
@@ -143,6 +149,7 @@ final class AppSettings: ObservableObject {
         codexPal = PalKind(rawValue: defaults.string(forKey: Key.codexPal) ?? "") ?? .cat
         reduceMotion = defaults.bool(forKey: Key.reduceMotion)
         palNumbers = defaults.bool(forKey: Key.palNumbers)
+        autoUpdate = defaults.object(forKey: Key.autoUpdate) as? Bool ?? true
         claudeConnected = defaults.bool(forKey: Key.claudeConnected)
         claudeAutoRefresh = defaults.object(forKey: Key.claudeAutoRefresh) as? Bool ?? false
         codexPath = defaults.string(forKey: Key.codexPath)

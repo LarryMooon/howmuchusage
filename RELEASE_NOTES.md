@@ -1,5 +1,17 @@
 # Howmuchusage Release Notes
 
+## 2.3.0
+
+- **Automatic updates.** Shortly after launch and every six hours the app
+  checks `Downloads/latest.json` (written by the publish workflow next to
+  the zip `install.sh` uses). A newer version is downloaded, checked against
+  its SHA-256, checked to be Howmuchusage at the announced version, swapped
+  in and reopened; the old app is put back if the swap fails. It never
+  replaces the app while the popover is open. Settings › Update
+  automatically (on by default); with it off the popover shows an Update
+  button. Diagnostics has "Check for updates".
+- 2.2.0 and older have no updater: run the install command once to get 2.3.0.
+
 ## 2.2.0
 
 - **Pixel pals menu bar style.** Settings › Style › Pixel pals. Each service

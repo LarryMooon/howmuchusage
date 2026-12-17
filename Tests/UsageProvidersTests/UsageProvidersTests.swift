@@ -1,3 +1,4 @@
+import CryptoKit
 import XCTest
 @testable import UsageCore
 @testable import UsageProviders
@@ -817,5 +818,114 @@ final class LocalActivityMeterTests: XCTestCase {
         XCTAssertEqual(meter.outputTokens(.claude, window: 120, now: now), 350, "one count per response")
         XCTAssertEqual(meter.level(.codex, now: now), 1)
         XCTAssertEqual(LocalActivityMeter(codexRoot: root, claudeRoot: root).outputTokens(.claude, now: now), 0)
+    }
+}
+
+final class AppUpdaterTests: XCTestCase {
+    func testVersionOrdering() {
+        XCTAssertTrue(AppVersion.isNewer("2.3.0", build: 10, than: "2.2.0", currentBuild: 9))
+        XCTAssertTrue(AppVersion.isNewer("2.10.0", build: nil, than: "2.9.1", currentBuild: nil))
+        XCTAssertTrue(AppVersion.isNewer("2.2.0", build: 10, than: "2.2.0", currentBuild: 9), "same version, newer build")
+        XCTAssertFalse(AppVersion.isNewer("2.2.0", build: 9, than: "2.2.0", currentBuild: 9))
+        XCTAssertFalse(AppVersion.isNewer("2.1.9", build: 99, than: "2.2.0", currentBuild: 9))
+        XCTAssertFalse(AppVersion.isNewer("2.2", build: nil, than: "2.2.0-dev", currentBuild: nil))
+    }
+
+    func testManifestMustNameTheReleaseZipAndAChecksum() {
+        let sha = String(repeating: "a", count: 64)
+        XCTAssertTrue(UpdateManifest(version: "2.3.0", build: 10, zip: "Howmuchusage-2.3.0-universal-macos.zip", sha256: sha).isWellFormed)
+        XCTAssertFalse(UpdateManifest(version: "2.3.0", build: 10, zip: "../evil.zip", sha256: sha).isWellFormed)
+        XCTAssertFalse(UpdateManifest(version: "2.3.0", build: 10, zip: "Howmuchusage-2.3.1-universal-macos.zip", sha256: sha).isWellFormed)
+        XCTAssertFalse(UpdateManifest(version: "2.3.0", build: 10, zip: "Howmuchusage-2.3.0-universal-macos.zip", sha256: "abc").isWellFormed)
+    }
+
+    /// Builds a minimal app bundle, zips it like package-release.sh, and serves it over file://.
+    private func publish(version: String, bundleID: String = AppUpdater.bundleIdentifier, in root: URL,
+                         announce: String? = nil, corruptChecksum: Bool = false) throws -> URL {
+        let stage = root.appendingPathComponent("stage-\(UUID().uuidString)")
+        let macOS = stage.appendingPathComponent("Howmuchusage.app/Contents/MacOS")
+        try FileManager.default.createDirectory(at: macOS, withIntermediateDirectories: true)
+        let executable = macOS.appendingPathComponent("Howmuchusage")
+        try Data("#!/bin/sh\n".utf8).write(to: executable)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+        let info: [String: Any] = ["CFBundleIdentifier": bundleID, "CFBundleShortVersionString": version, "CFBundleVersion": "10"]
+        try (info as NSDictionary).write(to: stage.appendingPathComponent("Howmuchusage.app/Contents/Info.plist"))
+
+        let announced = announce ?? version
+        let downloads = root.appendingPathComponent("Downloads")
+        try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
+        let zipName = "Howmuchusage-\(announced)-universal-macos.zip"
+        let zip = downloads.appendingPathComponent(zipName)
+        try? FileManager.default.removeItem(at: zip)
+        let result = try ProcessRunner.runBlocking(URL(fileURLWithPath: "/usr/bin/ditto"),
+                                                   arguments: ["-c", "-k", "--keepParent", stage.appendingPathComponent("Howmuchusage.app").path, zip.path],
+                                                   timeout: 30)
+        XCTAssertEqual(result.status, 0)
+        var sha = SHA256.hash(data: try Data(contentsOf: zip)).map { String(format: "%02x", $0) }.joined()
+        if corruptChecksum { sha = String(repeating: "0", count: 64) }
+        let manifest = downloads.appendingPathComponent("latest.json")
+        try JSONEncoder().encode(UpdateManifest(version: announced, build: 10, zip: zipName, sha256: sha)).write(to: manifest)
+        return manifest
+    }
+
+    func testDownloadVerifiesChecksumBundleAndVersion() async throws {
+        let root = try temporaryDirectory()
+        let good = AppUpdater(manifestURL: try publish(version: "9.9.0", in: root))
+        let manifest = try await good.fetchManifest()
+        XCTAssertEqual(manifest.version, "9.9.0")
+        let app = try await good.download(manifest, into: root.appendingPathComponent("work"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: app.appendingPathComponent("Contents/Info.plist").path))
+
+        func rejects(_ manifestURL: URL, _ expected: UpdateError) async throws {
+            let updater = AppUpdater(manifestURL: manifestURL)
+            do {
+                _ = try await updater.download(try await updater.fetchManifest(), into: root.appendingPathComponent("work2"))
+                XCTFail("expected \(expected)")
+            } catch {
+                XCTAssertEqual(error as? UpdateError, expected)
+            }
+        }
+        try await rejects(try publish(version: "9.9.1", in: root, corruptChecksum: true), .checksumMismatch)
+        try await rejects(try publish(version: "9.9.2", bundleID: "com.example.other", in: root), .notTheApp)
+        try await rejects(try publish(version: "9.9.3", in: root, announce: "9.9.4"), .wrongVersion("9.9.3"))
+    }
+
+    func testInstallScriptSwapsTheBundleAfterTheAppQuits() throws {
+        let root = try temporaryDirectory()
+        let target = root.appendingPathComponent("Applications/Howmuchusage.app")
+        let new = root.appendingPathComponent("Update/Howmuchusage.app")
+        for (app, marker) in [(target, "old"), (new, "new")] {
+            try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+            try Data(marker.utf8).write(to: app.appendingPathComponent("marker"))
+        }
+        let script = root.appendingPathComponent("install.zsh")
+        try AppUpdater.installScript.write(to: script, atomically: true, encoding: .utf8)
+        // A process that already exited stands in for the quitting app.
+        let finished = Process()
+        finished.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+        try finished.run()
+        finished.waitUntilExit()
+
+        let result = try ProcessRunner.runBlocking(URL(fileURLWithPath: "/bin/zsh"),
+                                                   arguments: [script.path, String(finished.processIdentifier), new.path, target.path, "0"],
+                                                   timeout: 30)
+        XCTAssertEqual(result.status, 0, result.stderrText)
+        XCTAssertEqual(try String(contentsOf: target.appendingPathComponent("marker"), encoding: .utf8), "new")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: target.path + ".update-backup"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: new.path))
+    }
+
+    func testInstallScriptKeepsTheOldAppWhenTheNewOneIsMissing() throws {
+        let root = try temporaryDirectory()
+        let target = root.appendingPathComponent("Howmuchusage.app")
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        try Data("old".utf8).write(to: target.appendingPathComponent("marker"))
+        let script = root.appendingPathComponent("install.zsh")
+        try AppUpdater.installScript.write(to: script, atomically: true, encoding: .utf8)
+        let result = try ProcessRunner.runBlocking(URL(fileURLWithPath: "/bin/zsh"),
+                                                   arguments: [script.path, "999999", root.appendingPathComponent("missing.app").path, target.path, "0"],
+                                                   timeout: 30)
+        XCTAssertEqual(result.status, 5)
+        XCTAssertEqual(try String(contentsOf: target.appendingPathComponent("marker"), encoding: .utf8), "old")
     }
 }

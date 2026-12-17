@@ -29,6 +29,13 @@ jobs:
         run: |
           mkdir -p Downloads
           cp dist/release/Howmuchusage-*-universal-macos.zip dist/release/Howmuchusage-*-universal-macos.zip.sha256 Downloads/
+          # What the app's updater reads: same zip and checksum as install.sh.
+          zip="$(basename dist/release/Howmuchusage-*-universal-macos.zip)"
+          version="${zip#Howmuchusage-}"; version="${version%-universal-macos.zip}"
+          build="$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' dist/Howmuchusage.app/Contents/Info.plist)"
+          sha="$(shasum -a 256 "Downloads/$zip" | cut -d' ' -f1)"
+          printf '{"version":"%s","build":%s,"zip":"%s","sha256":"%s"}\n' "$version" "$build" "$zip" "$sha" > Downloads/latest.json
+          cat Downloads/latest.json
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add Downloads

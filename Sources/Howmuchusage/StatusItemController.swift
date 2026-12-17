@@ -27,8 +27,11 @@ final class StatusItemController: NSObject {
     private var lastLoggedFit: String?
     private let log = Logger(subsystem: "com.larrymoon.howmuchusage", category: "menubar")
 
-    init(store: UsageStore) {
+    private let updates: UpdateController
+
+    init(store: UsageStore, updates: UpdateController) {
         self.store = store
+        self.updates = updates
         statusItem = NSStatusBar.system.statusItem(withLength: UsageStatusView.width(forBlocks: 2))
         statusView = UsageStatusView(frame: NSRect(x: 0, y: 0, width: UsageStatusView.width(forBlocks: 2), height: NSStatusBar.system.thickness))
         palView = PalStatusView(frame: statusView.frame)
@@ -47,7 +50,7 @@ final class StatusItemController: NSObject {
         }
 
         popover.behavior = .transient
-        let hosting = NSHostingController(rootView: UsagePopover(store: store, settings: store.settings))
+        let hosting = NSHostingController(rootView: UsagePopover(store: store, settings: store.settings, updates: updates))
         hosting.sizingOptions = [.preferredContentSize]
         popover.contentViewController = hosting
 
@@ -198,7 +201,7 @@ final class StatusItemController: NSObject {
             panel.isFloatingPanel = true
             panel.hidesOnDeactivate = false
             panel.isReleasedWhenClosed = false
-            let hosting = NSHostingController(rootView: UsagePopover(store: store, settings: store.settings))
+            let hosting = NSHostingController(rootView: UsagePopover(store: store, settings: store.settings, updates: updates))
             hosting.sizingOptions = [.preferredContentSize]
             panel.contentViewController = hosting
             fallbackPanel = panel
@@ -212,6 +215,9 @@ final class StatusItemController: NSObject {
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
     }
+
+    /// True while the popover or its fallback window is on screen.
+    var isShowingUsage: Bool { popover.isShown || fallbackPanel?.isVisible == true }
 
     func showPopoverSoon() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.showPopover() }
