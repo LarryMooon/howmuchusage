@@ -1,6 +1,6 @@
 # Howmuchusage Release Notes
 
-## 2.2.0 (installed locally, not published yet)
+## 2.2.0
 
 - **Pixel pals menu bar style.** Settings › Style › Pixel pals. Each service
   gets a small pixel character whose body is the gauge: upper gauge 5 hours,
@@ -15,6 +15,14 @@
   still.
 - **Fixed: Claude's session showed "100% left" while the weekly limit was
   used up.** It now shows Paused until the week resets.
+- **New popover**, after the menu bar design study: a short usage list
+  (pal, name, 5h/1w bar, percent, reset time; click a service for
+  per-model limits and the source) and a separate settings screen behind ⚙.
+  Wording follows the Mac's language (Korean or English).
+- Optional numbers beside the pals: Claude's percentages on the left,
+  Codex's on the right.
+- The last account value survives a relaunch, so a 429 from Claude's usage
+  server right after launch shows the saved value instead of nothing.
 - `howmuchusage-probe pals sheet.png` renders every skin and state;
   `howmuchusage-probe activity` prints the local activity level.
 
