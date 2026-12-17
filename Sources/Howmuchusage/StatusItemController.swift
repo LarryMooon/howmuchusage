@@ -271,7 +271,7 @@ final class StatusItemController: NSObject {
     private func renderPals() {
         let providers = store.visibleProviders
         pals.update(providers.map { provider in
-            let (mood, stale) = palMood(for: provider)
+            let (mood, stale) = store.palMood(for: provider)
             return PalAnimator.Pal(provider: provider, kind: store.settings.pal(for: provider), mood: mood, stale: stale)
         })
         let width = CGFloat(PixelPals.pairWidth(count: providers.count) + 4)
@@ -280,32 +280,13 @@ final class StatusItemController: NSObject {
         schedulePalTimer()
     }
 
-    /// Same reading as the bars: remaining quota of the two headline rows, a
-    /// used-up or paused limit sends the pal to sleep, unknown values make it wait.
-    private func palMood(for provider: Provider) -> (PalMood, stale: Bool) {
-        let now = store.now
-        guard let snapshot = store.state(for: provider).snapshot, let freshness = store.freshness(for: provider) else {
-            return (PalMood(session: 0, weekly: 0, waiting: true), false)
-        }
-        let lines = UsageDisplay.headlineLines(for: snapshot, freshness: freshness, now: now)
-        guard let first = lines.first else { return (PalMood(session: 0, weekly: 0, waiting: true), false) }
-        let second = lines.count > 1 ? lines[1] : first
-        let paused = lines.contains(where: \.isPaused)
-        let session = first.remainingPercent, weekly = second.remainingPercent
-        if session == nil && weekly == nil && !paused {
-            return (PalMood(session: 0, weekly: 0, waiting: true), false)
-        }
-        let sleeping = paused || session == 0 || weekly == 0
-        var mood = PalMood(session: paused ? 0 : session ?? 0, weekly: weekly ?? 0, sleeping: sleeping)
-        mood.activity = store.activityLevel[provider] ?? 0
-        return (mood, lines.contains { $0.level == .stale })
-    }
-
     private func drawPals() {
         palView.content = pals.content(now: Date())
     }
 
-    private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    private var reduceMotion: Bool {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || store.settings.reduceMotion
+    }
 
     private func schedulePalTimer() {
         guard !reduceMotion else {

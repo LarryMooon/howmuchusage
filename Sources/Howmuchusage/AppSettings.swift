@@ -74,6 +74,7 @@ final class AppSettings: ObservableObject {
         static let menuBarStyle = "menuBarStyle"
         static let claudePal = "claudePal"
         static let codexPal = "codexPal"
+        static let reduceMotion = "reduceMotion"
         static let claudeConnected = "claudeConnected"
         // Renamed so everyone starts with renewal off: the first Keychain
         // write-back (via `security -i`) truncated logins longer than ~2 KB.
@@ -104,6 +105,11 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(codexPal.rawValue, forKey: Key.codexPal) }
     }
 
+    /// Hold the pals still even when the system allows motion.
+    @Published var reduceMotion: Bool {
+        didSet { defaults.set(reduceMotion, forKey: Key.reduceMotion) }
+    }
+
     func pal(for provider: Provider) -> PalKind {
         provider == .claude ? claudePal : codexPal
     }
@@ -129,6 +135,7 @@ final class AppSettings: ObservableObject {
         menuBarStyle = MenuBarStyle(rawValue: defaults.string(forKey: Key.menuBarStyle) ?? "") ?? .bars
         claudePal = PalKind(rawValue: defaults.string(forKey: Key.claudePal) ?? "") ?? .fox
         codexPal = PalKind(rawValue: defaults.string(forKey: Key.codexPal) ?? "") ?? .cat
+        reduceMotion = defaults.bool(forKey: Key.reduceMotion)
         claudeConnected = defaults.bool(forKey: Key.claudeConnected)
         claudeAutoRefresh = defaults.object(forKey: Key.claudeAutoRefresh) as? Bool ?? false
         codexPath = defaults.string(forKey: Key.codexPath)

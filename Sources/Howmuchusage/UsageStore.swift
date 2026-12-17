@@ -227,6 +227,7 @@ final class UsageStore: ObservableObject {
 
     func disconnectClaude() {
         UserDefaults.standard.removeObject(forKey: Self.weeklyPauseKey)
+        UserDefaults.standard.removeObject(forKey: Self.lastValueKey(.claude))
         update(.claude) { $0.snapshot = nil }
         settings.claudeConnected = false
         claude.setKeychainAllowed(false)
@@ -399,7 +400,50 @@ final class UsageStore: ObservableObject {
                 state.poll.lastChangeAt = Date()
             }
         }
+        if countsAsPoll, incoming.source.isActiveAccountQuery { rememberLastValue(incoming, for: provider) }
         now = Date()
+    }
+
+    // MARK: - Last good value
+
+    /// The last account value survives a relaunch, so a server that is
+    /// slowing requests down (429) right after launch shows the saved value
+    /// ("12분 전 저장됨") instead of nothing. Newer values always win.
+    private static func lastValueKey(_ provider: Provider) -> String { "lastValue.\(provider.rawValue)" }
+
+    private func rememberLastValue(_ snapshot: UsageSnapshot, for provider: Provider) {
+        guard let data = try? JSONEncoder().encode(snapshot) else { return }
+        UserDefaults.standard.set(data, forKey: Self.lastValueKey(provider))
+    }
+
+    private func restoreLastValues() {
+        for provider in Provider.allCases {
+            guard provider != .claude || settings.claudeConnected,
+                  let data = UserDefaults.standard.data(forKey: Self.lastValueKey(provider)),
+                  let snapshot = try? JSONDecoder().decode(UsageSnapshot.self, from: data),
+                  Date().timeIntervalSince(snapshot.observedAt) < 8 * 86_400 else { continue }
+            apply(snapshot, to: provider, countsAsPoll: false)
+        }
+    }
+
+    /// What a pixel pal shows for a service: remaining quota of the two
+    /// headline rows; a used-up or paused limit sleeps, no value waits.
+    func palMood(for provider: Provider) -> (mood: PalMood, stale: Bool) {
+        guard let snapshot = state(for: provider).snapshot, let freshness = freshness(for: provider) else {
+            return (PalMood(session: 0, weekly: 0, waiting: true), false)
+        }
+        let lines = UsageDisplay.headlineLines(for: snapshot, freshness: freshness, now: now)
+        guard let first = lines.first else { return (PalMood(session: 0, weekly: 0, waiting: true), false) }
+        let second = lines.count > 1 ? lines[1] : first
+        let paused = lines.contains(where: \.isPaused)
+        let session = first.remainingPercent, weekly = second.remainingPercent
+        if session == nil && weekly == nil && !paused {
+            return (PalMood(session: 0, weekly: 0, waiting: true), false)
+        }
+        var mood = PalMood(session: paused ? 0 : session ?? 0, weekly: weekly ?? 0,
+                           sleeping: paused || session == 0 || weekly == 0)
+        mood.activity = activityLevel[provider] ?? 0
+        return (mood, lines.contains { $0.level == .stale })
     }
 
     // MARK: - Local sources
@@ -418,6 +462,7 @@ final class UsageStore: ObservableObject {
     }
 
     private func loadLocalSources() {
+        restoreLastValues()
         loadCodexLog()
         if settings.claudeConnected,
            let cache = UserDefaults.standard.dictionary(forKey: Self.weeklyPauseKey),
