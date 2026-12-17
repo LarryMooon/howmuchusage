@@ -149,11 +149,12 @@ final class UsageStore: ObservableObject {
 
     func freshness(for provider: Provider) -> Freshness? {
         guard let snapshot = state(for: provider).snapshot else { return nil }
-        return Freshness.evaluate(
+        let freshness = Freshness.evaluate(
             observedAt: snapshot.observedAt,
             now: now,
             liveWindow: PollPolicy.for(provider).liveWindow
         )
+        return snapshot.source == .claudeWeeklyCache && freshness == .live ? .recent : freshness
     }
 
     /// Providers drawn in the menu bar: selected ones that are set up or have data.
@@ -221,6 +222,8 @@ final class UsageStore: ObservableObject {
     }
 
     func disconnectClaude() {
+        UserDefaults.standard.removeObject(forKey: Self.weeklyPauseKey)
+        update(.claude) { $0.snapshot = nil }
         settings.claudeConnected = false
         claude.setKeychainAllowed(false)
         update(.claude) { $0.connection = .needsSetup(.claudeNotConnected) }
@@ -354,6 +357,7 @@ final class UsageStore: ObservableObject {
 
         do {
             let snapshot = try await claude.read(now: Date())
+            if settings.claudeConnected { rememberWeeklyPause(snapshot) }
             apply(snapshot, to: .claude, countsAsPoll: true)
             let warning = claude.writeBackProblem
             update(.claude) {
@@ -396,8 +400,29 @@ final class UsageStore: ObservableObject {
 
     // MARK: - Local sources
 
+    private static let weeklyPauseKey = "claudeWeeklyPause"
+
+    // Keep only the observation and reset timestamps across app restarts.
+    private func rememberWeeklyPause(_ snapshot: UsageSnapshot) {
+        guard let weekly = snapshot.weekly, weekly.usedPercent >= 100,
+              let reset = weekly.resetsAt, reset > Date() else {
+            UserDefaults.standard.removeObject(forKey: Self.weeklyPauseKey)
+            return
+        }
+        UserDefaults.standard.set(["observed": snapshot.observedAt.timeIntervalSince1970,
+                                   "reset": reset.timeIntervalSince1970], forKey: Self.weeklyPauseKey)
+    }
+
     private func loadLocalSources() {
         loadCodexLog()
+        if settings.claudeConnected,
+           let cache = UserDefaults.standard.dictionary(forKey: Self.weeklyPauseKey),
+           let observed = cache["observed"] as? Double, let reset = cache["reset"] as? Double,
+           observed <= Date().timeIntervalSince1970, reset > Date().timeIntervalSince1970 {
+            let weekly = UsageWindow(kind: .weekly, usedPercent: 100, resetsAt: Date(timeIntervalSince1970: reset))
+            apply(UsageSnapshot(provider: .claude, windows: [weekly], source: .claudeWeeklyCache,
+                                observedAt: Date(timeIntervalSince1970: observed)), to: .claude, countsAsPoll: false)
+        }
         loadBridge()
         lastCodexLogChange = codexLog.newestModificationDate()
         lastBridgeChange = bridge.bridgeFileModificationDate()

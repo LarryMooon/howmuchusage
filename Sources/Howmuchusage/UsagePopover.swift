@@ -75,8 +75,9 @@ struct ProviderSection: View {
             header(state)
 
             if let snapshot = state.snapshot, let freshness = store.freshness(for: provider) {
-                ForEach(snapshot.headlineWindows, id: \.self) { window in
-                    BatteryUsageRow(line: UsageDisplay.line(for: window, freshness: freshness, now: store.now), now: store.now)
+                let lines = UsageDisplay.headlineLines(for: snapshot, freshness: freshness, now: store.now)
+                ForEach(lines.indices, id: \.self) { index in
+                    BatteryUsageRow(line: lines[index], now: store.now)
                 }
                 // Unlabeled internal limits (API codenames) are left to the probe CLI.
                 ForEach(snapshot.extraWindows.filter(\.isNamedModelLimit), id: \.self) { window in
@@ -166,7 +167,7 @@ struct BatteryUsageRow: View {
                     .font(.system(size: 11, weight: .bold, design: .rounded))
                     .fixedSize()
                     .frame(minWidth: 26, alignment: .leading)
-                Text(line.remainingPercent.map { "\($0)% left" } ?? "unknown")
+                Text(line.detailText)
                     .font(.system(size: 12, weight: .semibold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(UsageColors.swiftUI(line.level))
@@ -181,6 +182,10 @@ struct BatteryUsageRow: View {
     }
 
     private var resetSummary: String {
+        if line.isPaused {
+            guard let reset = line.resetsAt else { return "Weekly limit reached" }
+            return "Weekly limit · resets \(UsageFormat.resetTime(reset))"
+        }
         if line.isResetPassed {
             return line.remainingPercent == nil ? "reset passed · waiting for a fresh read" : "just reset · confirming"
         }

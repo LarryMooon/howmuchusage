@@ -60,13 +60,19 @@ public struct DisplayLine: Equatable, Sendable {
     public let isResetPassed: Bool
     public let level: UsageLevel
     public let resetsAt: Date?
+    public var isPaused = false
+
+    public var detailText: String {
+        if isPaused { return "Paused" }
+        return remainingPercent.map { "\($0)% left" } ?? "unknown"
+    }
 
     public var displayLabel: String {
         isApproximate ? "~\(label)" : label
     }
 
     public var percentText: String {
-        remainingPercent.map { "\($0)%" } ?? "--"
+        isPaused ? "Paused" : remainingPercent.map { "\($0)%" } ?? "--"
     }
 }
 
@@ -114,7 +120,18 @@ public enum UsageDisplay {
         freshness: Freshness,
         now: Date
     ) -> [DisplayLine] {
-        snapshot.headlineWindows.map { line(for: $0, freshness: freshness, now: now) }
+        if snapshot.provider == .claude, let weekly = snapshot.weekly, weekly.usedPercent >= 100 {
+            // A previous week's observation cannot confirm a new session.
+            let waiting = weekly.isResetPassed(now: now)
+            let session = DisplayLine(
+                label: "5h", remainingPercent: nil, isApproximate: waiting || freshness != .live,
+                isResetPassed: waiting, level: waiting || freshness == .stale ? .stale : .critical,
+                resetsAt: weekly.resetsAt, isPaused: !waiting
+            )
+            let week = line(for: weekly, freshness: waiting ? .stale : freshness, now: now)
+            return [session, week]
+        }
+        return snapshot.headlineWindows.map { line(for: $0, freshness: freshness, now: now) }
     }
 }
 

@@ -222,14 +222,13 @@ final class StatusItemController: NSObject {
             guard let snapshot = state.snapshot, let freshness = store.freshness(for: provider) else {
                 return UsageStatusView.Block(tag: provider.shortTag, rows: [nil, nil])
             }
-            let session = snapshot.session.map { UsageDisplay.line(for: $0, freshness: freshness, now: now) }
-            let weekly = snapshot.weekly.map { UsageDisplay.line(for: $0, freshness: freshness, now: now) }
-            if session != nil || weekly != nil {
-                return UsageStatusView.Block(tag: provider.shortTag, rows: [session, weekly])
+            let lines = UsageDisplay.headlineLines(for: snapshot, freshness: freshness, now: now)
+            if snapshot.session != nil || snapshot.weekly != nil {
+                let session = lines.count == 1 && snapshot.session == nil ? nil : lines.first
+                return UsageStatusView.Block(tag: provider.shortTag, rows: [session, snapshot.weekly == nil ? nil : lines.last])
             }
             // A plan without 5h/1w windows (Codex Free: one 30-day window)
             // shows what it has; an unused row stays blank instead of `1w --`.
-            let lines = UsageDisplay.headlineLines(for: snapshot, freshness: freshness, now: now)
             guard !lines.isEmpty else {
                 return UsageStatusView.Block(tag: provider.shortTag, rows: [nil, nil])
             }
@@ -259,7 +258,7 @@ final class StatusItemController: NSObject {
             }
             let lines = UsageDisplay.headlineLines(for: snapshot, freshness: freshness, now: now)
                 .map { line in
-                    line.remainingPercent.map { "\(line.label) \($0)% left" } ?? "\(line.label) unknown"
+                    "\(line.label) \(line.detailText)"
                 }
                 .joined(separator: ", ")
             return "\(provider.displayName): \(lines) · \(UsageFormat.age(since: snapshot.observedAt, now: now))"
@@ -339,6 +338,13 @@ final class UsageStatusView: NSView {
         let rowY = CGFloat(row) * rowHeight
         let textY = rowY + max(0, (rowHeight - 8.5) / 2)
 
+        if let line, line.isPaused {
+            let color = Self.color(for: line.level)
+            drawText(compact ? "Paused" : "\(line.displayLabel)  Paused",
+                     rect: NSRect(x: originX, y: textY, width: compact ? Self.compactRowsWidth : Self.rowsWidth, height: 8.5),
+                     fontSize: compact ? 6 : 7.2, weight: .bold, color: color, alignment: compact ? .right : .left)
+            return
+        }
         if compact {
             // Row order (top 5h, bottom 1w) carries the meaning; color carries the level.
             let text: String

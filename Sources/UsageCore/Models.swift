@@ -113,6 +113,7 @@ public enum SourceKind: String, Codable, Hashable, Sendable {
     case codexSessionLog
     case claudeOAuth
     case claudeStatusline
+    case claudeWeeklyCache
 
     public var displayName: String {
         switch self {
@@ -120,6 +121,7 @@ public enum SourceKind: String, Codable, Hashable, Sendable {
         case .codexSessionLog: return "local Codex log"
         case .claudeOAuth: return "account usage API"
         case .claudeStatusline: return "Claude Code statusline"
+        case .claudeWeeklyCache: return "Cached weekly limit"
         }
     }
 
@@ -128,7 +130,7 @@ public enum SourceKind: String, Codable, Hashable, Sendable {
     public var isActiveAccountQuery: Bool {
         switch self {
         case .codexAppServer, .claudeOAuth: return true
-        case .codexSessionLog, .claudeStatusline: return false
+        case .codexSessionLog, .claudeStatusline, .claudeWeeklyCache: return false
         }
     }
 }

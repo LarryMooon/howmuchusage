@@ -221,6 +221,29 @@ final class DisplayTests: XCTestCase {
         XCTAssertEqual(Freshness.evaluate(observedAt: now.addingTimeInterval(-901), now: now, liveWindow: live), .stale)
     }
 
+    func testExhaustedClaudeWeekPausesTheSessionUntilItResets() {
+        let weekly = UsageWindow(kind: .weekly, usedPercent: 100, resetsAt: now.addingTimeInterval(3_600), durationMinutes: 10_080)
+        let session = UsageWindow(kind: .session, usedPercent: 0, resetsAt: now.addingTimeInterval(600), durationMinutes: 300)
+        let snapshot = UsageSnapshot(provider: .claude, windows: [session, weekly], source: .claudeOAuth, observedAt: now)
+
+        let lines = UsageDisplay.headlineLines(for: snapshot, freshness: .live, now: now)
+        XCTAssertEqual(lines.map(\.label), ["5h", "1w"])
+        XCTAssertTrue(lines[0].isPaused, "a full session is unusable while the week is used up")
+        XCTAssertEqual(lines[0].detailText, "Paused")
+        XCTAssertEqual(lines[0].percentText, "Paused")
+        XCTAssertEqual(lines[1].remainingPercent, 0)
+
+        // After the weekly reset the old reading proves nothing about the new week.
+        let later = UsageDisplay.headlineLines(for: snapshot, freshness: .live, now: now.addingTimeInterval(7_200))
+        XCTAssertFalse(later[0].isPaused)
+        XCTAssertNil(later[0].remainingPercent)
+        XCTAssertTrue(later[0].isResetPassed)
+
+        // Codex keeps its own rows; the pause rule is Claude's.
+        let codex = UsageSnapshot(provider: .codex, windows: [session, weekly], source: .codexAppServer, observedAt: now)
+        XCTAssertFalse(UsageDisplay.headlineLines(for: codex, freshness: .live, now: now).contains(where: \.isPaused))
+    }
+
     func testLiveLineShowsPlainLabelAndLevel() {
         let window = UsageWindow(kind: .session, usedPercent: 92, resetsAt: now.addingTimeInterval(600), durationMinutes: 300)
         let line = UsageDisplay.line(for: window, freshness: .live, now: now)
