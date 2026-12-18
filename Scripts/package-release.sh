@@ -6,8 +6,8 @@ PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 APP_NAME="${APP_NAME:-Howmuchusage}"
 BUNDLE_ID="${BUNDLE_ID:-com.larrymoon.howmuchusage}"
-VERSION="${VERSION:-2.4.0}"
-BUILD_NUMBER="${BUILD_NUMBER:-11}"
+VERSION="${VERSION:-2.5.0}"
+BUILD_NUMBER="${BUILD_NUMBER:-12}"
 DIST_DIR="${DIST_DIR:-$PROJECT_DIR/dist}"
 RELEASE_DIR="${RELEASE_DIR:-$DIST_DIR/release}"
 APP_DIR="$DIST_DIR/$APP_NAME.app"
@@ -16,7 +16,11 @@ ZIP_PATH="$RELEASE_DIR/$ZIP_BASENAME"
 NOTARY_ZIP_PATH="$RELEASE_DIR/$APP_NAME-$VERSION-notary.zip"
 
 CODESIGN_IDENTITY="${CODESIGN_IDENTITY:-}"
-NOTARIZE="${NOTARIZE:-0}"
+NOTARIZE="${NOTARIZE:-1}"
+if [[ "${DEVELOPMENT_BUILD:-0}" != 1 && ( -z "$CODESIGN_IDENTITY" || "$NOTARIZE" != 1 ) ]]; then
+  echo "Release builds require Developer ID signing and notarization." >&2
+  exit 1
+fi
 NOTARY_PROFILE="${NOTARY_PROFILE:-}"
 NOTARY_APPLE_ID="${NOTARY_APPLE_ID:-}"
 NOTARY_TEAM_ID="${NOTARY_TEAM_ID:-}"
@@ -80,6 +84,41 @@ submit_notarization() {
     exit 1
   fi
 
+  if [[ -z "$NOTARY_PROFILE" && -z "$NOTARY_APPLE_ID" ]]; then
+    # Use the Apple account signed in to Xcode. Keep the archive for retries.
+    local work
+    work="$(mktemp -d "$DIST_DIR/notary.XXXXXXXX")"
+    local archive="$work/Howmuchusage.xcarchive"
+    mkdir -p "$archive/Products/Applications"
+    ditto "$APP_DIR" "$archive/Products/Applications/Howmuchusage.app"
+    python3 - "$work" "$CODESIGN_IDENTITY" <<'PYTHON'
+import datetime
+import plistlib
+import sys
+from pathlib import Path
+
+work = Path(sys.argv[1])
+archive = work / "Howmuchusage.xcarchive"
+info = plistlib.loads((archive / "Products/Applications/Howmuchusage.app/Contents/Info.plist").read_bytes())
+properties = {k: info[k] for k in ("CFBundleIdentifier", "CFBundleShortVersionString", "CFBundleVersion")}
+properties.update(ApplicationPath="Applications/Howmuchusage.app", Architectures=["arm64", "x86_64"],
+                  SigningIdentity=sys.argv[2], Team="84NKCRL8WL")
+metadata = dict(ApplicationProperties=properties, ArchiveVersion=2, Name="Howmuchusage",
+                SchemeName="Howmuchusage", CreationDate=datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None))
+(archive / "Info.plist").write_bytes(plistlib.dumps(metadata))
+options = dict(method="developer-id", destination="upload", teamID="84NKCRL8WL",
+               signingStyle="manual", signingCertificate="Developer ID Application")
+(work / "ExportOptions.plist").write_bytes(plistlib.dumps(options))
+PYTHON
+    echo "Submitting for notarization via Xcode: $archive"
+    xcodebuild -exportArchive -archivePath "$archive" -exportPath "$work/output" \
+      -exportOptionsPlist "$work/ExportOptions.plist" -allowProvisioningUpdates
+    xcodebuild -exportNotarizedApp -archivePath "$archive" -exportPath "$work/notarized"
+    APP_DIR="$work/notarized/Howmuchusage.app"
+    xcrun stapler validate "$APP_DIR"
+    return
+  fi
+
   create_zip "$APP_DIR" "$NOTARY_ZIP_PATH"
 
   echo "Submitting notarization: $NOTARY_ZIP_PATH"
@@ -104,13 +143,10 @@ submit_notarization() {
 }
 
 assess_app() {
-  if [[ -z "$CODESIGN_IDENTITY" ]]; then
-    return
+  if [[ "$NOTARIZE" == 1 ]]; then
+    /usr/bin/codesign --verify --strict --deep --all-architectures -R='anchor apple generic and identifier "com.larrymoon.howmuchusage" and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "84NKCRL8WL" and notarized' "$APP_DIR"
+    /usr/sbin/spctl --assess --type execute --verbose=4 "$APP_DIR"
   fi
-
-  /usr/sbin/spctl --assess --type execute --verbose=4 "$APP_DIR" || {
-    echo "spctl assessment did not pass. If notarization was skipped, this is expected for local Developer ID test builds." >&2
-  }
 }
 
 require_tool swift

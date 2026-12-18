@@ -43,7 +43,7 @@ jobs:
       - name: Release zip (universal, unsigned)
         run: |
           rm -rf dist
-          Scripts/package-release.sh
+          DEVELOPMENT_BUILD=1 NOTARIZE=0 Scripts/package-release.sh
           (cd dist/release && shasum -a 256 -c Howmuchusage-*-universal-macos.zip.sha256)
           lipo -archs dist/Howmuchusage.app/Contents/MacOS/Howmuchusage
 

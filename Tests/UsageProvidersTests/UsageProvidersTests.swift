@@ -897,8 +897,16 @@ final class AppUpdaterTests: XCTestCase {
         let good = AppUpdater(manifestURL: try publish(version: "9.9.0", in: root))
         let manifest = try await good.fetchManifest()
         XCTAssertEqual(manifest.version, "9.9.0")
-        let app = try await good.download(manifest, into: root.appendingPathComponent("work"))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: app.appendingPathComponent("Contents/Info.plist").path))
+        do {
+            _ = try await good.download(manifest, into: root.appendingPathComponent("work"))
+            XCTFail("A valid hash and Info.plist cannot authorize an unsigned app")
+        } catch {
+            XCTAssertEqual(error as? UpdateError, .untrustedUpdate)
+        }
+        let staged = root.appendingPathComponent("work/unpacked/Howmuchusage.app")
+        XCTAssertThrowsError(try AppUpdater.verify(app: staged, version: manifest.version, build: 11)) {
+            XCTAssertEqual($0 as? UpdateError, .wrongBuild)
+        }
 
         func rejects(_ manifestURL: URL, _ expected: UpdateError) async throws {
             let updater = AppUpdater(manifestURL: manifestURL)
@@ -914,6 +922,46 @@ final class AppUpdaterTests: XCTestCase {
         try await rejects(try publish(version: "9.9.3", in: root, announce: "9.9.4"), .wrongVersion("9.9.3"))
     }
 
+    func testPublishedReleaseSurvivesSwapAndRejectsTampering() async throws {
+        let feed = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Downloads/latest.json")
+        let updater = AppUpdater(manifestURL: feed)
+        let manifest = try await updater.fetchManifest()
+        let build = try XCTUnwrap(manifest.build)
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let target = root.appendingPathComponent("current.app")
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        let marker = target.appendingPathComponent("previous")
+        try Data().write(to: marker)
+        func swap(_ new: URL) throws -> Int32 {
+            try ProcessRunner.runBlocking(URL(fileURLWithPath: "/bin/zsh"),
+                arguments: ["-f", "-c", AppUpdater.installScript, "install-update", "999999",
+                            new.path, target.path, "0", manifest.version, String(build)], timeout: 60).status
+        }
+        let directory = root.appendingPathComponent("work")
+        let staged = try await updater.download(manifest, into: directory)
+        try Data("changed".utf8).write(to: staged.appendingPathComponent("Contents/MacOS/howmuchusage-probe"))
+        XCTAssertEqual(try swap(staged), 6)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: marker.path))
+        let fresh = try await updater.download(manifest, into: directory)
+        XCTAssertEqual(try swap(fresh), 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
+        try AppUpdater.verify(app: target, version: manifest.version, build: build)
+    }
+
+    func testInstallerRejectsUntrustedReplacementBeforeSwap() throws {
+        let root = try temporaryDirectory()
+        let target = root.appendingPathComponent("current.app")
+        let new = root.appendingPathComponent("replacement.app")
+        for app in [target, new] { try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true) }
+        let result = try ProcessRunner.runBlocking(URL(fileURLWithPath: "/bin/zsh"),
+            arguments: ["-f", "-c", AppUpdater.installScript, "install-update", "999999", new.path, target.path, "0", "2.5.0", "12"], timeout: 30)
+        XCTAssertEqual(result.status, 6, result.stderrText)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: target.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: new.path))
+    }
+
     func testInstallScriptSwapsTheBundleAfterTheAppQuits() throws {
         let root = try temporaryDirectory()
         let target = root.appendingPathComponent("Applications/Howmuchusage.app")
@@ -923,7 +971,7 @@ final class AppUpdaterTests: XCTestCase {
             try Data(marker.utf8).write(to: app.appendingPathComponent("marker"))
         }
         let script = root.appendingPathComponent("install.zsh")
-        try AppUpdater.installScript.write(to: script, atomically: true, encoding: .utf8)
+        try (#"new="$2"; target="$3"; relaunch="$4""# + "\n" + AppUpdater.swapScript).write(to: script, atomically: true, encoding: .utf8)
         // A process that already exited stands in for the quitting app.
         let finished = Process()
         finished.executableURL = URL(fileURLWithPath: "/usr/bin/true")
@@ -945,7 +993,7 @@ final class AppUpdaterTests: XCTestCase {
         try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
         try Data("old".utf8).write(to: target.appendingPathComponent("marker"))
         let script = root.appendingPathComponent("install.zsh")
-        try AppUpdater.installScript.write(to: script, atomically: true, encoding: .utf8)
+        try (#"new="$2"; target="$3"; relaunch="$4""# + "\n" + AppUpdater.swapScript).write(to: script, atomically: true, encoding: .utf8)
         let result = try ProcessRunner.runBlocking(URL(fileURLWithPath: "/bin/zsh"),
                                                    arguments: [script.path, "999999", root.appendingPathComponent("missing.app").path, target.path, "0"],
                                                    timeout: 30)

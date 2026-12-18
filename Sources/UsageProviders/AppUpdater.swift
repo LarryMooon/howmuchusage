@@ -55,6 +55,8 @@ public enum UpdateError: Error, LocalizedError, Equatable {
     case badManifest
     case checksumMismatch
     case unzipFailed(String)
+    case untrustedUpdate
+    case wrongBuild
     case notTheApp
     case wrongVersion(String)
 
@@ -64,6 +66,8 @@ public enum UpdateError: Error, LocalizedError, Equatable {
         case .badManifest: return "The update information was not understood."
         case .checksumMismatch: return "The downloaded update did not match its checksum; nothing was installed."
         case .unzipFailed(let detail): return "The update could not be unpacked (\(detail))."
+        case .untrustedUpdate: return "Developer ID or notarization verification failed. The current app was kept."
+        case .wrongBuild: return "The downloaded build does not match the release."
         case .notTheApp: return "The download was not Howmuchusage; nothing was installed."
         case .wrongVersion(let version): return "The download was version \(version), not the announced one; nothing was installed."
         }
@@ -75,6 +79,9 @@ public enum UpdateError: Error, LocalizedError, Equatable {
 public struct AppUpdater: Sendable {
     public static let defaultManifestURL = URL(string: "https://raw.githubusercontent.com/LarryMooon/howmuchusage/main/Downloads/latest.json")!
     public static let bundleIdentifier = "com.larrymoon.howmuchusage"
+
+    // Pin the Developer ID class and team, allowing certificate renewal.
+    static let requirement = #"anchor apple generic and identifier "com.larrymoon.howmuchusage" and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "84NKCRL8WL" and notarized"#
 
     public let manifestURL: URL
     private let session: URLSession
@@ -108,6 +115,7 @@ public struct AppUpdater: Sendable {
     /// Downloads the zip, checks its SHA-256, unpacks it into `directory` and
     /// checks it is Howmuchusage at the announced version. Returns the app.
     public func download(_ manifest: UpdateManifest, into directory: URL) async throws -> URL {
+        guard manifest.isWellFormed, let build = manifest.build, build > 0 else { throw UpdateError.badManifest }
         let data = try await get(zipURL(for: manifest))
         let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         guard digest == manifest.sha256 else { throw UpdateError.checksumMismatch }
@@ -127,18 +135,24 @@ public struct AppUpdater: Sendable {
             throw UpdateError.unzipFailed(result.stderrText.trimmingCharacters(in: .whitespacesAndNewlines))
         }
         let app = unpacked.appendingPathComponent("Howmuchusage.app", isDirectory: true)
-        try Self.verify(app: app, version: manifest.version)
+        try Self.verify(app: app, version: manifest.version, build: build)
+        let signature = try await ProcessRunner.run(URL(fileURLWithPath: "/usr/bin/codesign"),
+            arguments: ["--verify", "--strict", "--deep", "--all-architectures", "-R=" + Self.requirement, app.path],
+            timeout: 60)
+        guard signature.status == 0 else { throw UpdateError.untrustedUpdate }
         return app
     }
 
-    static func verify(app: URL, version: String) throws {
-        guard let info = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist")) as? [String: Any],
+    static func verify(app: URL, version: String, build: Int) throws {
+        guard (try? app.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == false,
+              let info = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist")) as? [String: Any],
               info["CFBundleIdentifier"] as? String == bundleIdentifier,
               FileManager.default.isExecutableFile(atPath: app.appendingPathComponent("Contents/MacOS/Howmuchusage").path) else {
             throw UpdateError.notTheApp
         }
         let found = info["CFBundleShortVersionString"] as? String ?? "?"
         guard found == version else { throw UpdateError.wrongVersion(found) }
+        guard info["CFBundleVersion"] as? String == String(build) else { throw UpdateError.wrongBuild }
     }
 
     private func get(_ url: URL) async throws -> Data {
@@ -149,25 +163,32 @@ public struct AppUpdater: Sendable {
         return data
     }
 
-    /// Run as `zsh script <pid> <new app> <installed app> <relaunch 1|0>`.
-    /// Waits for the app to quit, swaps the bundle (putting the old one back
-    /// if anything fails), clears the download flag and reopens the app.
+    /// Recheck after any popover delay, before touching the existing installation.
+    /// Arguments are pid, staged app, destination, relaunch flag, version and build.
     public static let installScript = #"""
-    #!/bin/zsh
     pid="$1"; new="$2"; target="$3"; relaunch="$4"
     for i in {1..150}; do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
     if kill -0 "$pid" 2>/dev/null; then exit 3; fi
+    if [[ -L "$new" ]] ||
+       ! /usr/bin/codesign --verify --strict --deep --all-architectures -R='\#(requirement)' "$new" ||
+       [[ "$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$new/Contents/Info.plist")" != "$5" ]] ||
+       [[ "$(/usr/bin/plutil -extract CFBundleVersion raw "$new/Contents/Info.plist")" != "$6" ]]; then
+      [ "$relaunch" = 1 ] && /usr/bin/open "$target"
+      exit 6
+    fi
+    """# + "\n" + swapScript
+
+    static let swapScript = #"""
     backup="${target}.update-backup"
-    rm -rf "$backup"
-    mv "$target" "$backup" || exit 4
-    if ! mv "$new" "$target"; then
-      mv "$backup" "$target"
-      [ "$relaunch" = 1 ] && open "$target"
+    [[ ! -e "$backup" && ! -L "$backup" ]] || exit 4
+    /bin/mv "$target" "$backup" || exit 4
+    if ! /bin/mv "$new" "$target"; then
+      /bin/mv "$backup" "$target"
+      [ "$relaunch" = 1 ] && /usr/bin/open "$target"
       exit 5
     fi
-    xattr -dr com.apple.quarantine "$target" 2>/dev/null
-    rm -rf "$backup"
-    [ "$relaunch" = 1 ] && open "$target"
+    /bin/rm -rf "$backup"
+    [ "$relaunch" = 1 ] && /usr/bin/open "$target"
     exit 0
     """#
 }

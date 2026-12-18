@@ -120,12 +120,12 @@ final class UpdateController: ObservableObject {
             return
         }
         do {
-            let script = AppPaths.supportDirectory.appendingPathComponent("install-update.zsh")
-            try AppUpdater.installScript.write(to: script, atomically: true, encoding: .utf8)
+            guard let build = pending.manifest.build else { throw UpdateError.badManifest }
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/zsh")
-            process.arguments = [script.path, String(ProcessInfo.processInfo.processIdentifier),
-                                 pending.app.path, target.path, "1"]
+            process.arguments = ["-f", "-c", AppUpdater.installScript, "install-update",
+                                 String(ProcessInfo.processInfo.processIdentifier), pending.app.path,
+                                 target.path, "1", pending.manifest.version, String(build)]
             try process.run()
             log.notice("installing \(pending.manifest.version, privacy: .public) and relaunching")
             NSApp.terminate(nil)
