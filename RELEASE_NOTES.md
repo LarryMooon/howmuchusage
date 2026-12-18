@@ -1,5 +1,11 @@
 # Howmuchusage Release Notes
 
+## 2.4.0
+
+- All four pixel pals breathe at rest and react to the last minute of local output, including resumed Codex conversations and Claude Code subagents.
+- Five rotating scenes include a butterfly and a crown. Pals can also tuck in a sleeping friend, stretch after work and celebrate waking up.
+- Single limits now appear once in both gauges and numbers. Weekly exhaustion still pauses Claude until reset.
+
 ## 2.3.0
 
 - **Automatic updates.** Shortly after launch and every six hours the app

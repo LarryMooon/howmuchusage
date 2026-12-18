@@ -52,8 +52,8 @@ yet, so the script clears the download flag that would otherwise block the
 first launch.
 
 Manual download:
-[Howmuchusage-2.2.0-universal-macos.zip](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.2.0-universal-macos.zip)
-([SHA-256](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.2.0-universal-macos.zip.sha256)).
+[Howmuchusage-2.4.0-universal-macos.zip](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.4.0-universal-macos.zip)
+([SHA-256](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.4.0-universal-macos.zip.sha256)).
 A zip downloaded in a browser keeps the download flag, so macOS refuses the
 first launch ("Apple could not verify…"). After moving the app to
 `/Applications`, either run
@@ -75,9 +75,14 @@ Security.
   lower gauge the week. Pick a fox, long cat, whale or snail for Claude and
   for Codex. They breathe while idle, walk while Codex or Claude Code works
   on this Mac and run when busy (from the output-token counts in the local
-  logs; counts only), sleep when a limit is used up, and sometimes play
+  logs over the last minute, checked about every 10 seconds after logs are written), sleep when a limit is used up, and sometimes play
   together. Optional numbers beside them: Claude's on the left, Codex's on
-  the right.
+  the right. A single known limit appears once. Resumed Codex threads and
+  Claude Code subagents count toward motion. The animation is an estimate
+  based on recent log tails and can lag while a response is streaming.
+
+  ![Eight pixel pal scenes, including the butterfly, blanket and wake-up](docs/images/pixel-pals-scenes.gif)
+
 - The popover has a short usage list (click a service for per-model limits
   and the source) and a separate settings screen behind ⚙: display
   (Both / Claude / Codex), style, pals, numbers, reduce motion or compact

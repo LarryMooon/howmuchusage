@@ -276,6 +276,7 @@ final class StatusItemController: NSObject {
 
     private func renderPals() {
         let providers = store.visibleProviders
+        pals.still = reduceMotion
         pals.update(providers.map { provider in
             let (mood, stale) = store.palMood(for: provider)
             return PalAnimator.Pal(provider: provider, kind: store.settings.pal(for: provider), mood: mood, stale: stale)
@@ -297,9 +298,8 @@ final class StatusItemController: NSObject {
         guard let snapshot = store.state(for: provider).snapshot, let freshness = store.freshness(for: provider) else {
             return [.init(text: "--", level: .stale), .init(text: "--", level: .stale)]
         }
-        let lines = UsageDisplay.headlineLines(for: snapshot, freshness: freshness, now: store.now)
-        guard let first = lines.first else { return [.init(text: "--", level: .stale), .init(text: "--", level: .stale)] }
-        return [first, lines.count > 1 ? lines[1] : first].map { line in
+        return PalMood.slots(snapshot, freshness: freshness, now: store.now).map { row in
+            guard let line = row else { return .init(text: "", level: .stale) }
             if line.isPaused { return .init(text: "Ⅱ", level: .critical) }
             return .init(text: line.remainingPercent.map { "\($0)%" } ?? "--", level: line.level)
         }
@@ -541,9 +541,42 @@ final class PalAnimator {
     private var scene: (PalScene, start: Date)?
     private var nextScene = Date().addingTimeInterval(.random(in: 20...40))
 
-    func update(_ pals: [Pal]) { self.pals = pals }
+    private var deck = PalSceneDeck()
+    private var actor = 0
+    private var sleepers: Set<Provider> = []
 
-    private var awake: Bool { pals.count == 2 && pals.allSatisfy { !$0.mood.sleeping && !$0.mood.waiting } }
+    func update(_ pals: [Pal]) {
+        let old = self.pals
+        self.pals = pals
+        guard !still, pals.count == 2, old.map(\.provider) == pals.map(\.provider) else {
+            scene = nil
+            sleepers = Set(pals.filter { $0.mood.sleeping }.map(\.provider))
+            return
+        }
+        for pal in pals where pal.mood.sleeping { sleepers.insert(pal.provider) }
+        guard !pals.contains(where: { $0.mood.waiting || $0.stale }) else { scene = nil; return }
+        if !awake {
+            if pals.allSatisfy({ $0.mood.sleeping }) || scene?.0 != .blanket || !pals[actor].mood.sleeping { scene = nil }
+            if let i = pals.indices.first(where: { pals[$0].mood.sleeping && !old[$0].mood.sleeping }),
+               !pals[1 - i].mood.sleeping {
+                actor = i
+                scene = (.blanket, Date())
+            }
+            return
+        }
+        if let i = pals.indices.first(where: { sleepers.contains(pals[$0].provider) }) {
+            sleepers.removeAll()
+            actor = i
+            scene = (.wake, Date())
+        } else if pals.allSatisfy({ $0.mood.activity == 2 }) && old.contains(where: { $0.mood.activity < 2 }) {
+            scene = (.race, Date())
+        } else if let i = pals.indices.first(where: { old[$0].mood.activity > 0 && pals[$0].mood.activity == 0 }) {
+            actor = i
+            scene = (.stretch, Date())
+        }
+    }
+
+    private var awake: Bool { pals.count == 2 && pals.allSatisfy { !$0.mood.sleeping && !$0.mood.waiting && !$0.stale } }
 
     /// The timer runs as fast as the liveliest pal needs.
     var tickInterval: TimeInterval {
@@ -575,7 +608,8 @@ final class PalAnimator {
             changed = true
         } else if scene == nil, now >= nextScene {
             if awake {
-                scene = (PalScene.allCases.randomElement() ?? .boop, now)
+                actor = Int.random(in: 0...1)
+                scene = (deck.next(), now)
             } else {
                 nextScene = now.addingTimeInterval(.random(in: 30...60))
             }
@@ -593,7 +627,7 @@ final class PalAnimator {
         let active = still ? nil : scene
         let progress = active.map { now.timeIntervalSince($0.start) / $0.0.duration } ?? 0
         return PalStatusView.Content(
-            pixels: PixelPals.pixels(for: moods, scene: active?.0, progress: progress),
+            pixels: PixelPals.pixels(for: moods, scene: active?.0, progress: progress, actor: actor),
             providers: pals.map(\.provider),
             waiting: pals.map(\.mood.waiting),
             stale: pals.map(\.stale)

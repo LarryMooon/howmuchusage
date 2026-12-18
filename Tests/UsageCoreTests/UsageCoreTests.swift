@@ -654,6 +654,51 @@ final class PixelPalsTests: XCTestCase {
         XCTAssertEqual(PalPalette.rgb(.ink, provider: .claude, waiting: false, darkBar: true), 0x272842, "eyes stay dark")
     }
 
+    func testAllPalsBreatheAndRun() {
+        for kind in PalKind.allCases {
+            for level in 0...2 {
+                var mood = PalMood(session: 72, weekly: 40, activity: level)
+                let first = PixelPals.pixels(kind, mood: mood)
+                mood.frame = 1
+                XCTAssertNotEqual(first, PixelPals.pixels(kind, mood: mood), "\(kind) at \(level)")
+            }
+        }
+    }
+
+    func testSceneRotationAndTiming() {
+        var deck = PalSceneDeck()
+        var last: PalScene?
+        for _ in 0..<20 {
+            var seen = Set<PalScene>()
+            for _ in 0..<5 {
+                let scene = deck.next()
+                XCTAssertNotEqual(last, scene)
+                seen.insert(scene)
+                last = scene
+            }
+            XCTAssertEqual(seen, [.boop, .ball, .race, .butterfly, .crown])
+        }
+        let pair = [(kind: PalKind.fox, mood: moods[0]), (kind: PalKind.cat, mood: moods[0])]
+        for scene in PalScene.allCases {
+            let start = PixelPals.pixels(for: pair, scene: scene)
+            XCTAssertNotEqual(start, PixelPals.pixels(for: pair, scene: scene, progress: 0.39), scene.rawValue)
+        }
+        XCTAssertNotEqual(PixelPals.pixels(for: pair, scene: .race),
+                          PixelPals.pixels(for: pair, scene: .race, progress: 0.04))
+    }
+
+    func testSingleWindowKeepsOtherSlotEmpty() {
+        let now = Date()
+        for kind in [WindowKind.session, .weekly, .other("30d")] {
+            let window = UsageWindow(kind: kind, usedPercent: 37, resetsAt: nil, durationMinutes: kind == .other("30d") ? 43_200 : nil)
+            let snapshot = UsageSnapshot(provider: .codex, windows: [window], source: .codexAppServer, observedAt: now)
+            let mood = PalMood(snapshot: snapshot, freshness: .live, now: now, activity: 1)
+            XCTAssertEqual(mood.session, kind == .weekly ? nil : 63)
+            XCTAssertEqual(mood.weekly, kind == .weekly ? 63 : nil)
+            XCTAssertFalse(mood.waiting || mood.sleeping)
+        }
+    }
+
     func testActivityLevels() {
         XCTAssertEqual(PalActivity.level(tokensPerMinute: 0), 0)
         XCTAssertEqual(PalActivity.level(tokensPerMinute: 300), 1)

@@ -433,16 +433,7 @@ final class UsageStore: ObservableObject {
             return (PalMood(session: 0, weekly: 0, waiting: true), false)
         }
         let lines = UsageDisplay.headlineLines(for: snapshot, freshness: freshness, now: now)
-        guard let first = lines.first else { return (PalMood(session: 0, weekly: 0, waiting: true), false) }
-        let second = lines.count > 1 ? lines[1] : first
-        let paused = lines.contains(where: \.isPaused)
-        let session = first.remainingPercent, weekly = second.remainingPercent
-        if session == nil && weekly == nil && !paused {
-            return (PalMood(session: 0, weekly: 0, waiting: true), false)
-        }
-        var mood = PalMood(session: paused ? 0 : session ?? 0, weekly: weekly ?? 0,
-                           sleeping: paused || session == 0 || weekly == 0)
-        mood.activity = activityLevel[provider] ?? 0
+        let mood = PalMood(snapshot: snapshot, freshness: freshness, now: now, activity: activityLevel[provider] ?? 0)
         return (mood, lines.contains { $0.level == .stale })
     }
 
