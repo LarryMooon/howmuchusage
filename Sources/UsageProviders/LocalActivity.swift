@@ -32,45 +32,33 @@ public struct LocalActivityMeter: Sendable {
 
     /// Activity level 0...2 for the pals.
     public func level(_ provider: Provider, now: Date = Date()) -> Int {
-        PalActivity.level(tokensPerMinute: outputTokens(provider, window: 120, now: now) / 2)
+        PalActivity.level(tokensPerMinute: outputTokens(provider, window: 60, now: now))
     }
 
     // MARK: Codex: the log keeps a running total per session; count its growth.
 
     func codexTokens(since start: Date, now: Date) -> Int {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = .current
-        var directories: [URL] = []
-        for offset in 0...1 {
-            guard let day = calendar.date(byAdding: .day, value: -offset, to: now) else { continue }
-            let parts = calendar.dateComponents([.year, .month, .day], from: day)
-            guard let year = parts.year, let month = parts.month, let dayOfMonth = parts.day else { continue }
-            directories.append(codexRoot
-                .appendingPathComponent(String(format: "%04d", year))
-                .appendingPathComponent(String(format: "%02d", month))
-                .appendingPathComponent(String(format: "%02d", dayOfMonth)))
-        }
+        // Resuming a thread appends to the day it was created.
         var total = 0
-        for file in recentFiles(in: directories, since: start) {
-            var before: Int?
-            var first: Int?
-            var last: Int?
+        for file in recentFiles(in: codexRoot, since: start) {
+            var previous: Int?
             for line in lines(of: file) where line.contains("\"token_count\"") {
                 guard let entry = json(line),
                       let when = (entry["timestamp"] as? String).flatMap(ISO8601.parse),
                       let payload = entry["payload"] as? [String: Any],
+                      payload["type"] as? String == "token_count",
                       let info = payload["info"] as? [String: Any],
                       let usage = info["total_token_usage"] as? [String: Any],
                       let output = JSONValue.double(usage["output_tokens"]) else { continue }
-                if when < start {
-                    before = Int(output)
-                } else if when <= now {
-                    if first == nil { first = Int(output) }
-                    last = Int(output)
+                guard when <= now, let count = Int(exactly: output), count >= 0 else { continue }
+                defer { previous = count }
+                guard when >= start else { continue }
+                if let previous {
+                    total += max(0, count - previous)
+                } else if let turn = info["last_token_usage"] as? [String: Any],
+                          let value = JSONValue.double(turn["output_tokens"]).flatMap(Int.init(exactly:)) {
+                    total += min(count, max(0, value))
                 }
-            }
-            if let last, let baseline = before ?? first, last > baseline {
-                total += last - baseline
             }
         }
         return total
@@ -79,19 +67,22 @@ public struct LocalActivityMeter: Sendable {
     // MARK: Claude Code: one count per response, sometimes logged more than once.
 
     func claudeTokens(since start: Date, now: Date) -> Int {
-        let projects = (try? FileManager.default.contentsOfDirectory(
-            at: claudeRoot, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
         var largest: [String: Int] = [:]
-        for file in recentFiles(in: projects, since: start) {
+        for file in recentFiles(in: claudeRoot, since: start, claudeProjects: true) {
             for line in lines(of: file) where line.contains("\"output_tokens\"") {
                 guard let entry = json(line),
                       let when = (entry["timestamp"] as? String).flatMap(ISO8601.parse),
                       when >= start, when <= now,
                       let message = entry["message"] as? [String: Any],
-                      let usage = message["usage"] as? [String: Any],
-                      let output = JSONValue.double(usage["output_tokens"]) else { continue }
+                      let usage = message["usage"] as? [String: Any] else { continue }
+                func tokens(_ part: [String: Any]) -> Int {
+                    max(0, JSONValue.double(part["output_tokens"]).flatMap(Int.init(exactly:)) ?? 0)
+                }
+                let iterations = usage["iterations"] as? [[String: Any]] ?? []
+                let nested = iterations.map(tokens).reduce(0, +)
+                let output = nested > 0 ? nested : tokens(usage)
                 let key = (message["id"] as? String) ?? (entry["uuid"] as? String) ?? UUID().uuidString
-                largest[key] = max(largest[key] ?? 0, Int(output))
+                largest[key] = max(largest[key] ?? 0, output)
             }
         }
         return largest.values.reduce(0, +)
@@ -99,16 +90,20 @@ public struct LocalActivityMeter: Sendable {
 
     // MARK: Files
 
-    private func recentFiles(in directories: [URL], since start: Date) -> [URL] {
-        let fileManager = FileManager.default
+    private func recentFiles(in root: URL, since start: Date, claudeProjects: Bool = false) -> [URL] {
+        let keys: Set<URLResourceKey> = [.contentModificationDateKey, .isRegularFileKey, .isSymbolicLinkKey]
+        guard let entries = FileManager.default.enumerator(at: root, includingPropertiesForKeys: Array(keys),
+            options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return [] }
         var files: [URL] = []
-        for directory in directories {
-            guard let names = try? fileManager.contentsOfDirectory(atPath: directory.path) else { continue }
-            for name in names where name.hasSuffix(".jsonl") {
-                let url = directory.appendingPathComponent(name)
-                let modified = (try? fileManager.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? .distantPast
-                if modified >= start { files.append(url) }
+        for case let url as URL in entries where url.pathExtension == "jsonl" {
+            guard let values = try? url.resourceValues(forKeys: keys),
+                  values.isRegularFile == true, values.isSymbolicLink != true,
+                  let modified = values.contentModificationDate, modified >= start else { continue }
+            if claudeProjects && entries.level != 2 {
+                let path = url.pathComponents.suffix(entries.level)
+                guard path.dropFirst(2).dropLast().contains("subagents") else { continue }
             }
+            files.append(url)
         }
         return files
     }

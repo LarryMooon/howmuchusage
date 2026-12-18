@@ -787,6 +787,30 @@ func temporaryDirectory() throws -> URL {
 }
 
 final class LocalActivityMeterTests: XCTestCase {
+    func testResumedSessionsSubagentsIterationsAndFirstTurn() throws {
+        let root = try temporaryDirectory()
+        let now = Date()
+        let stamp = ISO8601DateFormatter().string(from: now.addingTimeInterval(-3))
+        func write(_ path: String, _ entries: [String]) throws {
+            let file = root.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try entries.map { "{\"timestamp\":\"\(stamp)\"," + $0 + "}" }.joined(separator: "\n")
+                .write(to: file, atomically: true, encoding: .utf8)
+        }
+        try write("cx/2021/01/02/old.jsonl", [1000, 1000, 1600].map {
+            #""payload":{"type":"token_count","info":{"total_token_usage":{"output_tokens":\#($0)},"last_token_usage":{"output_tokens":50}}}"#
+        })
+        try write("cl/project/main.jsonl", [#""message":{"id":"shared","usage":{"output_tokens":12}}"#])
+        try write("cl/project/session/subagents/agent.jsonl", [
+            #""message":{"id":"shared","usage":{"output_tokens":0,"iterations":[{"output_tokens":30},{"output_tokens":20}]}}"#,
+            #""message":{"id":"other","usage":{"iterations":[{"output_tokens":4000}]}}"#
+        ])
+        let meter = LocalActivityMeter(codexRoot: root.appendingPathComponent("cx"), claudeRoot: root.appendingPathComponent("cl"))
+        XCTAssertEqual(meter.outputTokens(.codex, now: now), 650)
+        XCTAssertEqual(meter.outputTokens(.claude, now: now), 4050)
+        XCTAssertEqual(meter.level(.claude, now: now), 2)
+    }
+
     func testCountsRecentGrowthAndDeduplicatesResponses() throws {
         let root = try temporaryDirectory()
         let now = Date()

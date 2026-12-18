@@ -6,20 +6,20 @@ import UsageProviders
 //
 //   howmuchusage-probe [all|codex|claude|local] [--json]
 //   howmuchusage-probe [codex|claude] --raw   (unparsed server response)
-//   howmuchusage-probe activity               (local output tokens, last 2 min)
+//   howmuchusage-probe activity               (local output tokens, last minute)
 //   howmuchusage-probe pals [sheet.png]       (every pixel pal skin and state)
 
 let arguments = Array(CommandLine.arguments.dropFirst())
 let wantsJSON = arguments.contains("--json")
 let wantsRaw = arguments.contains("--raw")
 let target = arguments.first { !$0.hasPrefix("--") } ?? "all"
-let version = "2.3.0-probe"
+let version = "2.4.0-probe"
 
 if target == "activity" {
     let meter = LocalActivityMeter()
     for provider in Provider.allCases {
-        let tokens = meter.outputTokens(provider)
-        print("\(provider.displayName): \(tokens) output tokens in the last 2 min → level \(PalActivity.level(tokensPerMinute: tokens / 2))")
+        let tokens = meter.outputTokens(provider, window: 60)
+        print("\(provider.displayName): \(tokens) output tokens in the last minute → level \(PalActivity.level(tokensPerMinute: tokens))")
     }
     exit(0)
 }

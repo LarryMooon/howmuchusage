@@ -55,8 +55,8 @@ public struct PalPixel: Equatable, Sendable {
 /// What a pal shows: remaining quota and how it behaves.
 public struct PalMood: Equatable, Sendable {
     /// Remaining percent, 0...100.
-    public var session: Int
-    public var weekly: Int
+    public var session: Int?
+    public var weekly: Int?
     /// A limit is used up: the pal sleeps whatever the activity.
     public var sleeping: Bool
     /// No trustworthy value yet: gray with a question mark.
@@ -66,7 +66,7 @@ public struct PalMood: Equatable, Sendable {
     public var frame: Int
     public var blinking: Bool
 
-    public init(session: Int, weekly: Int, sleeping: Bool = false, waiting: Bool = false,
+    public init(session: Int?, weekly: Int?, sleeping: Bool = false, waiting: Bool = false,
                 activity: Int = 0, frame: Int = 0, blinking: Bool = false) {
         self.session = session
         self.weekly = weekly
@@ -77,7 +77,26 @@ public struct PalMood: Equatable, Sendable {
         self.blinking = blinking
     }
 
-    public var isLow: Bool { !sleeping && !waiting && min(session, weekly) <= 10 }
+    public static func slots(_ snapshot: UsageSnapshot, freshness: Freshness, now: Date) -> [DisplayLine?] {
+        let lines = UsageDisplay.headlineLines(for: snapshot, freshness: freshness, now: now)
+        if lines.count == 1 && snapshot.session == nil && snapshot.weekly != nil {
+            return [nil, lines.first]
+        }
+        return [lines.first, lines.dropFirst().first]
+    }
+
+    public init(snapshot: UsageSnapshot, freshness: Freshness, now: Date, activity: Int) {
+        let rows = Self.slots(snapshot, freshness: freshness, now: now)
+        let paused = rows[0]?.isPaused == true
+        let top = paused ? 0 : rows[0]?.remainingPercent
+        let bottom = rows[1]?.remainingPercent
+        let exhausted = snapshot.headlineWindows.contains { $0.usedPercent >= 100 && !$0.isResetPassed(now: now) }
+        self.init(session: top, weekly: bottom, sleeping: paused || exhausted,
+                  waiting: !paused && rows.allSatisfy { $0?.remainingPercent == nil }, activity: activity)
+    }
+
+    public var isLow: Bool { !sleeping && !waiting && [session, weekly].compactMap { $0 }.contains { $0 <= 10 } }
+    var inhale: Int { !moving && !waiting && odd ? 1 : 0 }
     var moving: Bool { activity > 0 && !sleeping && !waiting }
     var odd: Bool { frame % 2 == 1 }
 }
@@ -86,14 +105,33 @@ public struct PalMood: Equatable, Sendable {
 public enum PalScene: String, CaseIterable, Sendable {
     case boop
     case ball
-    case race
+    case race, butterfly, crown, blanket, stretch, wake
 
     public var duration: TimeInterval {
         switch self {
         case .boop: return 2.8
         case .ball: return 3.9
-        case .race: return 3.2
+        case .race, .blanket: return 3.2
+        case .butterfly: return 4
+        case .stretch, .wake, .crown: return 2.4
         }
+    }
+}
+
+/// Event scenes are triggered by transitions. Ambient scenes use a shuffle bag.
+public struct PalSceneDeck {
+    private var pending: [PalScene] = []
+    private var last: PalScene?
+    public init() {}
+
+    public mutating func next() -> PalScene {
+        if pending.isEmpty {
+            pending = [.boop, .ball, .race, .butterfly, .crown].shuffled()
+            if pending.last == last { pending.swapAt(0, pending.count - 1) }
+        }
+        let picked = pending.removeLast()
+        last = picked
+        return picked
     }
 }
 
@@ -132,7 +170,7 @@ public enum PixelPals {
 
     /// The menu bar row: one pal, or two facing each other, optionally in a scene.
     /// `progress` runs 0...1 through the scene.
-    public static func pixels(for pals: [(kind: PalKind, mood: PalMood)], scene: PalScene? = nil, progress: Double = 0) -> [PalPixel] {
+    public static func pixels(for pals: [(kind: PalKind, mood: PalMood)], scene: PalScene? = nil, progress: Double = 0, actor: Int = 0) -> [PalPixel] {
         guard pals.count >= 2 else {
             return pals.first.map { pixels($0.kind, mood: $0.mood) } ?? []
         }
@@ -141,6 +179,8 @@ public enum PixelPals {
         var heart = false
         var ball: (Int, Int)?
         var jump = [0, 0]
+        let target = actor == 1 ? 1 : 0
+        let center = target == 0 ? 31 : 48
         var activityOverride: Int?
         switch scene {
         case .boop?:
@@ -157,7 +197,11 @@ public enum PixelPals {
             let x = fromLeft ? 32 + 13 * v : 45 - 13 * v
             ball = (jsRound(x), jsRound(8 - 7 * sin(Double.pi * v)))
             if v > 0.9 { jump[fromLeft ? 1 : 0] = -1 }
-        case nil:
+        case .wake?:
+            jump[target] = -jsRound(abs(sin(u * .pi * 2)) * 2)
+        case .butterfly?:
+            jump[u < 0.5 ? 0 : 1] = -jsRound(abs(sin(u * .pi * 2)))
+        case .stretch?, .blanket?, .crown?, nil:
             break
         }
 
@@ -165,6 +209,15 @@ public enum PixelPals {
         for (slot, pal) in pals.prefix(2).enumerated() {
             var mood = pal.mood
             if let activityOverride { mood.activity = activityOverride }
+            // The scene clock keeps the stride independent of the idle timer.
+            if let scene, activityOverride != nil {
+                mood.frame = Int(u * scene.duration / PalActivity.frameInterval(level: mood.activity, sleeping: false))
+            }
+            if scene == .stretch && slot == target {
+                mood.blinking = u > 0.2 && u < 0.75
+                mood.activity = 0
+                mood.frame = u > 0.15 && u < 0.8 ? 1 : 0
+            }
             // The left pal faces right and the right pal faces left.
             let mirrored = (slot == 0) != pal.kind.facesRight
             let bob = mood.moving && mood.odd && pal.kind != .snail ? -1 : 0
@@ -172,6 +225,36 @@ public enum PixelPals {
                                    originY: bob + jump[slot], mirrored: mirrored, slot: slot)
             canvas.draw(pal.kind, mood: mood)
             result += canvas.pixels
+        }
+        func prop(_ x: Int, _ y: Int, _ w: Int, _ h: Int, _ ink: PalInk) {
+            result.append(PalPixel(x: x, y: y, width: w, height: h, ink: ink))
+        }
+        switch scene {
+        case .butterfly?:
+            let x = jsRound(40 - 11 * cos(2 * .pi * u))
+            let y = jsRound(4 + 2 * sin(4 * .pi * u))
+            let wing = Int(u * 20) % 2 + 1
+            prop(x - wing, y, wing, 2, .rose)
+            prop(x + 1, y, wing, 2, .rose)
+            prop(x, y + 1, 1, 2, .goldShade)
+        case .crown?:
+            let y = jsRound(2 * abs(cos(u * .pi)))
+            prop(center - 3, y + 2, 7, 2, .goldShade)
+            prop(center - 3, y + 2, 7, 1, .gold)
+            for dx in [-3, 0, 3] { prop(center + dx, y, 1, 2, .gold) }
+        case .blanket?:
+            let width = max(1, jsRound(min(1, u * 3, (1 - u) * 5) * 15))
+            let x = target == 0 ? 37 - width : 43
+            prop(x, 14, width, 4, .sleepZ)
+            prop(x, 14, width, 1, .cream)
+            for col in stride(from: 1, to: width, by: 3) { prop(x + col, 16, 1, 1, .white) }
+        case .wake?, .stretch?:
+            let y = 7 - jsRound(5 * u)
+            for dx in [-6, 6] {
+                prop(center + dx - 1, y, 3, 1, .gold)
+                prop(center + dx, y - 1, 1, 3, .gold)
+            }
+        default: break
         }
         if let (bx, by) = ball {
             result.append(PalPixel(x: bx, y: by, width: 2, height: 2, ink: .gold))
@@ -279,8 +362,9 @@ final class PalCanvas {
 
     /// A horizontal gauge growing away from the body: `x` is the body end,
     /// `direction` the growth direction, `wave` a per-column vertical offset.
-    func gauge(_ x: Int, _ y: Int, length: Int, height h: Int, remaining n: Int, direction: Int,
+    func gauge(_ x: Int, _ y: Int, length: Int, height h: Int, remaining n: Int?, direction: Int,
                wave: ((Int, Int) -> Int)? = nil) {
+        guard let n else { return }
         let filled = max(n > 0 ? 1 : 0, PixelPals.jsRound(Double(length * max(0, n)) / 100))
         let fill = Self.gaugeInk(n)
         for i in 0...length {
@@ -353,14 +437,14 @@ final class PalCanvas {
         }
         gauge(20, 5, length: 17, height: 3, remaining: t.session, direction: -1, wave: wave(0))
         gauge(20, 10, length: 17, height: 3, remaining: t.weekly, direction: -1, wave: wave(1.6))
-        box(19, 7, 9, 8, .main); px(21, 12, 5, 2, .cream)
+        box(19, 7 - t.inhale, 9, 8 + t.inhale, .main); px(21, 12, 5, 2, .cream)
         legs(t, [20, 23, 28, 31], 15)
         box(26, 4, 11, 10, .main)
         px(27, 1, 1, 3, .outline); px(28, 2, 1, 2, .outline); px(29, 3, 1, 1, .outline); px(28, 3, 1, 1, .shade)
         px(35, 1, 1, 3, .outline); px(34, 2, 1, 2, .outline); px(33, 3, 1, 1, .outline); px(34, 3, 1, 1, .shade)
         eyes(t, 29, 33, 7)
         px(28, 10, 1, 1, .rose); px(34, 10, 1, 1, .rose); px(30, 10, 3, 3, .cream); px(31, 10, 1, 1, .ink)
-        if t.activity == 2 && !t.sleeping && t.odd { px(15, 16, 2, 1, .dust) }
+        if t.activity == 2 && t.moving && t.odd { px(15, 16, 2, 1, .dust) }
         if t.isLow { sweat(37, 5) }
         if t.sleeping { sleepZ(33, 0, t.frame) }
         if t.waiting { question(22, 0) }
@@ -368,7 +452,7 @@ final class PalCanvas {
 
     /// The long body carries two stripes as gauges; the tail tip flicks while walking.
     private func cat(_ t: PalMood) {
-        box(9, 6, 26, 9, .main)
+        box(9, 6 - t.inhale, 26, 9 + t.inhale, .main)
         gauge(11, 8, length: 21, height: 2, remaining: t.session, direction: 1)
         gauge(11, 11, length: 21, height: 2, remaining: t.weekly, direction: 1)
         let tip = t.moving ? t.frame % 2 : 0
@@ -397,7 +481,8 @@ final class PalCanvas {
                 return PixelPals.jsRound(-lift * 4 * u * (1 - u) + fall * u) + spray
             }
         }
-        func stream(_ y: Int, _ length: Int, _ n: Int, _ lift: Double, _ fall: Double) {
+        func stream(_ y: Int, _ length: Int, _ n: Int?, _ lift: Double, _ fall: Double) {
+            guard let n else { return }
             let w = arc(lift, fall)
             let filled = PixelPals.jsRound(Double(length * max(0, n)) / 100)
             gauge(11, y, length: length, height: 2, remaining: n, direction: 1, wave: w)
@@ -420,7 +505,7 @@ final class PalCanvas {
         blob([(6 + fy, 30, 31), (6 + fy, 35, 36), (7 + fy, 30, 32), (7 + fy, 34, 36), (8 + fy, 31, 35), (9 + fy, 32, 34)], .main)
         blob([(8, 5, 17), (9, 3, 21), (10, 2, 24), (11, 1, 27), (12, 1, 27), (13, 1, 27), (14, 1, 27),
               (15, 2, 26), (16, 3, 23), (17, 6, 19)], .main)
-        px(4, 15, 19, 1, .cream); px(6, 16, 15, 1, .cream)
+        px(4, 15 - t.inhale, 19, 1 + t.inhale, .cream); px(6, 16, 15, 1, .cream)
         eyes(t, 6, 6, 10)
         px(7, 13, 1, 1, .rose); px(2, 13, 3, 1, .ink); px(9, 8, 2, 1, .ink)
         if t.isLow { sweat(1, 7) }
@@ -430,7 +515,7 @@ final class PalCanvas {
 
     /// Shell: outer ring = 5 hours, inner pie = week, one start line at 12 o'clock.
     private func snail(_ t: PalMood) {
-        let bob = t.moving && t.odd ? -1 : 0
+        let bob = t.moving && t.odd ? -1 : -t.inhale
         let wiggle = t.moving ? t.frame % 2 : 0
         box(1, 14, 33, 4, .light)
         if t.moving { px(4 + (t.frame % 4) * 7, 16, 3, 1, .main) }
@@ -442,7 +527,8 @@ final class PalCanvas {
         } else {
             px(1 - wiggle, 1, 1, 2, .ink); px(6 + wiggle, 1, 1, 2, .ink)
         }
-        func part(_ n: Int, _ fraction: Double, _ edge: Double) -> PalInk {
+        func part(_ n: Int?, _ fraction: Double, _ edge: Double) -> PalInk {
+            guard let n else { return .shade }
             let share = Double(n) / 100
             if n <= 0 || fraction >= share { return fraction < 0.5 && fraction > 0.47 ? .notch : .empty }
             return n > 10 && fraction > share - edge ? .light : Self.gaugeInk(n)
