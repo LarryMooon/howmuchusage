@@ -1,5 +1,10 @@
 # Howmuchusage Release Notes
 
+## 2.5.0
+
+- Require the Howmuchusage Developer ID team and Apple notarization for updates. Recheck the staged build before replacing the app, including after waiting for an open popover.
+- The installer now checks the signature before quitting and preserves macOS quarantine protections.
+
 ## 2.4.0
 
 - All four pixel pals breathe at rest and react to the last minute of local output, including resumed Codex conversations and Claude Code subagents.

@@ -45,21 +45,15 @@ Paste into Terminal on your Mac (macOS 13+, Apple Silicon or Intel):
 curl -fsSL https://raw.githubusercontent.com/LarryMooon/howmuchusage/refs/heads/main/Scripts/install.sh | bash
 ```
 
-It downloads the CI-built zip from `Downloads/`, checks its SHA-256, quits any
-running copy (0.1.x included), replaces `/Applications/Howmuchusage.app`, and
-opens it. Run the same command again to update. The build is not notarized
-yet, so the script clears the download flag that would otherwise block the
-first launch.
+The installer verifies the SHA-256 checksum, Developer ID team, bundle identity,
+version and notarization before quitting a running copy. It keeps macOS
+quarantine protections intact.
 
 Manual download:
-[Howmuchusage-2.4.0-universal-macos.zip](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.4.0-universal-macos.zip)
-([SHA-256](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.4.0-universal-macos.zip.sha256)).
-A zip downloaded in a browser keeps the download flag, so macOS refuses the
-first launch ("Apple could not verify…"). After moving the app to
-`/Applications`, either run
-`xattr -dr com.apple.quarantine /Applications/Howmuchusage.app`, or try to
-open it once and then choose **Open Anyway** in System Settings › Privacy &
-Security.
+[Howmuchusage-2.5.0-universal-macos.zip](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.5.0-universal-macos.zip)
+([SHA-256](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.5.0-universal-macos.zip.sha256)).
+Move the app to Applications and open it. If verification fails, keep the
+existing copy and check the release source.
 
 ## What it shows
 
@@ -97,7 +91,10 @@ Security.
   checksum and that it is Howmuchusage at that version, swaps the app and
   reopens it. It waits while the popover is open. With the switch off, the
   popover offers an "Update" button instead. Versions before 2.3.0 have no
-  updater: run the install command once.
+  updater: run the install command once. Starting with 2.5.0, the updater
+  requires the expected Developer ID team, notarization and matching build
+  both after extraction and just before replacement. Earlier updaters cannot
+  enforce this for the transition. Use the current installer for that step.
 
 ## How it stays current on every device
 
@@ -209,21 +206,24 @@ Scripts/build-app.sh
 open dist/Howmuchusage.app
 ```
 
-Release zip (universal, optional Developer ID signing and notarization):
+Release zip (universal, Developer ID and notarization required):
 
 ```sh
-Scripts/package-release.sh
-CODESIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
-NOTARIZE=1 NOTARY_PROFILE=howmuchusage-notary Scripts/package-release.sh
+CODESIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" Scripts/package-release.sh
 ```
+
+Use Xcode with the release team signed in, or set `NOTARY_PROFILE` to a
+notarytool keychain profile. With Xcode, keep the printed archive path if Apple
+is still processing the submission. Export it with `xcodebuild -exportNotarizedApp`
+after approval. Only package the exported, stapled app.
 
 ## Continuous integration and releases
 
 - `.github/workflows/ci.yml` runs on every push and pull request on a macOS
   runner: build, unit tests (including a fake `codex app-server`), app bundle,
-  probe smoke test, and a universal release zip uploaded as an artifact.
-- `.github/workflows/publish-build.yml` builds the universal zip and commits it
-  to `Downloads/`, which is what `Scripts/install.sh` installs. It runs from the
+  probe smoke test, and an unsigned universal test artifact.
+- `.github/workflows/publish-build.yml` verifies the signed ZIP and checksum already
+  committed to `Downloads/` before updating the feed. It runs from the
   Actions tab (workflow_dispatch) or on a push whose commit message contains
   `[publish]`.
 

@@ -1,8 +1,6 @@
 name: Publish build
 
-# Builds the universal app zip on macOS and commits it to Downloads/ on the
-# same branch, where Scripts/install.sh downloads it. Runs manually, or on a
-# push whose commit message contains "[publish]".
+# Only a pre-signed, notarized release from the developer Mac can reach the feed.
 on:
   workflow_dispatch:
   push:
@@ -19,20 +17,19 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Build release zip
+      - name: Verify the prebuilt release
         run: |
-          Scripts/package-release.sh
-          (cd dist/release && shasum -a 256 -c Howmuchusage-*-universal-macos.zip.sha256)
-          lipo -archs dist/Howmuchusage.app/Contents/MacOS/Howmuchusage
-
-      - name: Commit zip to Downloads
-        run: |
-          mkdir -p Downloads
-          cp dist/release/Howmuchusage-*-universal-macos.zip dist/release/Howmuchusage-*-universal-macos.zip.sha256 Downloads/
-          # What the app's updater reads: same zip and checksum as install.sh.
-          zip="$(basename dist/release/Howmuchusage-*-universal-macos.zip)"
-          version="${zip#Howmuchusage-}"; version="${version%-universal-macos.zip}"
-          build="$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' dist/Howmuchusage.app/Contents/Info.plist)"
+          version="$(sed -n 's/^VERSION=.*:-\([0-9.]*\)}.*/\1/p' Scripts/package-release.sh)"
+          zip="Howmuchusage-$version-universal-macos.zip"
+          (cd Downloads && shasum -a 256 -c "$zip.sha256")
+          ditto -x -k "Downloads/$zip" "$RUNNER_TEMP/verified"
+          app="$RUNNER_TEMP/verified/Howmuchusage.app"
+          test ! -L "$app"
+          xcrun stapler validate "$app"
+          codesign --verify --strict --deep --all-architectures -R='anchor apple generic and identifier "com.larrymoon.howmuchusage" and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "84NKCRL8WL" and notarized' "$app"
+          spctl --assess --type execute "$app"
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$version"
+          build="$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")"
           sha="$(shasum -a 256 "Downloads/$zip" | cut -d' ' -f1)"
           printf '{"version":"%s","build":%s,"zip":"%s","sha256":"%s"}\n' "$version" "$build" "$zip" "$sha" > Downloads/latest.json
           cat Downloads/latest.json
