@@ -33,7 +33,7 @@ public enum PalInk: Hashable, Sendable {
     case main, shade, empty, notch, light, warning, critical
 }
 
-public struct PalPixel: Equatable, Sendable {
+public struct PalPixel: Hashable, Sendable {
     public let x: Int
     public let y: Int
     public let width: Int
@@ -292,17 +292,21 @@ public enum PalPalette {
         case .warning: return 0xF0A020
         case .critical: return 0xE5484D
         case .main, .shade, .empty, .notch, .light:
-            if waiting {
-                return [.main: 0xAAB1B1, .shade: 0x8B9292, .empty: 0x5F6565, .notch: 0x5F6565, .light: 0xD5D9D9][ink]!
-            }
-            switch provider {
-            case .claude:
-                return [.main: 0xFF9C52, .shade: 0xE0702F, .empty: 0x5A3A2E, .notch: 0x80594A, .light: 0xFFE0BD][ink]!
-            case .codex:
-                return [.main: 0x5CBCF7, .shade: 0x2F86D0, .empty: 0x26374F, .notch: 0x46607F, .light: 0xD9F1FF][ink]!
+            let set = waiting ? waitingSet : provider == .claude ? claudeSet : codexSet
+            switch ink {
+            case .shade: return set.shade
+            case .empty: return set.empty
+            case .notch: return set.notch
+            case .light: return set.light
+            default: return set.main
             }
         }
     }
+
+    private typealias BodySet = (main: UInt32, shade: UInt32, empty: UInt32, notch: UInt32, light: UInt32)
+    private static let waitingSet: BodySet = (0xAAB1B1, 0x8B9292, 0x5F6565, 0x5F6565, 0xD5D9D9)
+    private static let claudeSet: BodySet = (0xFF9C52, 0xE0702F, 0x5A3A2E, 0x80594A, 0xFFE0BD)
+    private static let codexSet: BodySet = (0x5CBCF7, 0x2F86D0, 0x26374F, 0x46607F, 0xD9F1FF)
 }
 
 /// Collects pixels in a pal's grid, mirrored and offset as asked.

@@ -1,5 +1,12 @@
 # Howmuchusage Release Notes
 
+## 2.5.1
+
+- Claude's value no longer gets stuck as often: the app asks the usage server every 3 to 5 minutes instead of every minute, which it kept refusing, and opening the popover no longer adds a request when the value is fresh.
+- Usage that drops before its reset time (a one-time reset, a plan change) is handled: old values from idle Claude Code sessions cannot bring the higher number back, and the statusline hint no longer refuses the new lower values.
+- A window reset is confirmed within seconds instead of at the next regular check.
+- The menu bar animation reuses finished frames, so it needs less CPU.
+
 ## 2.5.0
 
 - Require the Howmuchusage Developer ID team and Apple notarization for updates. Recheck the staged build before replacing the app, including after waiting for an open popover.

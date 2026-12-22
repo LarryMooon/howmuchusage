@@ -615,6 +615,37 @@ final class StatuslineBridgeTests: XCTestCase {
         XCTAssertEqual(try stored().session?.usedPercent, 3, "a new window after the reset is accepted")
     }
 
+    /// After the weekly value dropped early (2026-12-21) the bridge kept 75%
+    /// and refused every live value below it, 1,100 times in one day.
+    func testAccountValueClearsABridgeFileStuckOnAHigherOne() throws {
+        let root = try temporaryDirectory()
+        let bridge = StatuslineBridge(
+            supportDirectory: root.appendingPathComponent("support"),
+            claudeSettingsFile: root.appendingPathComponent("settings.json")
+        )
+        func statusline(_ weekly: Int) -> Data {
+            Data(#"{"rate_limits":{"seven_day":{"used_percentage":\#(weekly),"resets_at":1798120800}}}"#.utf8)
+        }
+        func account(_ weekly: Double, at date: Date) -> UsageSnapshot {
+            UsageSnapshot(provider: .claude, windows: [UsageWindow(kind: .weekly, usedPercent: weekly, resetsAt: Date(timeIntervalSince1970: 1_798_120_800))],
+                          source: .claudeOAuth, observedAt: date)
+        }
+        let t = Date(timeIntervalSince1970: 1_797_762_001)
+        _ = bridge.runBridge(input: statusline(75), now: t)
+        _ = bridge.runBridge(input: statusline(60), now: t.addingTimeInterval(60))
+        XCTAssertEqual(bridge.latestSnapshot()?.weekly?.usedPercent, 75, "the bridge alone cannot tell")
+
+        bridge.discardIfContradicted(by: account(80, at: t.addingTimeInterval(90)))
+        XCTAssertNotNil(bridge.latestSnapshot(), "a higher account value is normal growth")
+        bridge.discardIfContradicted(by: account(60, at: t.addingTimeInterval(-10)))
+        XCTAssertNotNil(bridge.latestSnapshot(), "an older account value proves nothing")
+
+        bridge.discardIfContradicted(by: account(60, at: t.addingTimeInterval(120)))
+        XCTAssertNil(bridge.latestSnapshot())
+        _ = bridge.runBridge(input: statusline(61), now: t.addingTimeInterval(180))
+        XCTAssertEqual(bridge.latestSnapshot()?.weekly?.usedPercent, 61, "live values flow again")
+    }
+
     func testInstallChainsPreviousCommandAndUninstallRestores() throws {
         let root = try temporaryDirectory()
         let settingsFile = root.appendingPathComponent("claude/settings.json")

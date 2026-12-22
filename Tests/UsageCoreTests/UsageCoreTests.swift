@@ -382,6 +382,63 @@ final class DisplayTests: XCTestCase {
         XCTAssertEqual(UsageSnapshot.merged(previous: newer, incoming: lowerAccount).session?.usedPercent, 10)
     }
 
+    /// 2026-12-21 10:55: weekly 97% -> 48%, Fable 99% -> 0%, reset times
+    /// unchanged. The holiday one-time reset does the same.
+    func testEarlyResetIsKeptAgainstOldHigherPassiveValues() throws {
+        let reset = now.addingTimeInterval(3 * 86_400)
+        func claude(_ used: Double, resets: Date, _ source: SourceKind, at seconds: TimeInterval) -> UsageSnapshot {
+            UsageSnapshot(provider: .claude, windows: [UsageWindow(kind: .weekly, usedPercent: used, resetsAt: resets)],
+                          source: source, observedAt: now.addingTimeInterval(seconds))
+        }
+        let before = claude(97, resets: reset, .claudeOAuth, at: 0)
+        let after = claude(48, resets: reset, .claudeOAuth, at: 60)
+        let lowered = UsageSnapshot.merged(previous: before, incoming: after)
+        XCTAssertEqual(lowered.weekly?.usedPercent, 48, "the account query is the truth, even lower")
+
+        // An idle Claude Code session redraws with the value from before it.
+        let idle = claude(97, resets: reset, .claudeStatusline, at: 120)
+        XCTAssertEqual(UsageSnapshot.merged(previous: lowered, incoming: idle).weekly?.usedPercent, 48)
+
+        // A live session close to the account value still counts.
+        let live = claude(49, resets: reset, .claudeStatusline, at: 130)
+        XCTAssertEqual(UsageSnapshot.merged(previous: lowered, incoming: live).weekly?.usedPercent, 49)
+
+        // Still true after more polls and after a relaunch.
+        let polled = UsageSnapshot.merged(previous: lowered, incoming: claude(50, resets: reset, .claudeOAuth, at: 180))
+        let saved = try JSONDecoder().decode(UsageSnapshot.self, from: JSONEncoder().encode(polled))
+        XCTAssertEqual(UsageSnapshot.merged(previous: saved, incoming: idle).weekly?.usedPercent, 50)
+
+        // The regular reset ends the exception.
+        let next = reset.addingTimeInterval(7 * 86_400)
+        let newWeek = UsageSnapshot.merged(previous: saved, incoming: claude(1, resets: next, .claudeOAuth, at: 200))
+        XCTAssertNil(newWeek.earlyResets)
+        XCTAssertEqual(UsageSnapshot.merged(previous: newWeek, incoming: claude(3, resets: next, .claudeStatusline, at: 260)).weekly?.usedPercent, 3)
+
+        // A one-point rounding difference between sources is not a reset.
+        let rounding = UsageSnapshot.merged(previous: claude(49, resets: reset, .claudeStatusline, at: 0),
+                                            incoming: claude(48, resets: reset, .claudeOAuth, at: 10))
+        XCTAssertNil(rounding.earlyResets)
+    }
+
+    /// Values saved by 2.5.0 and earlier have no `earlyResets`.
+    func testSnapshotSavedByAnOlderVersionStillDecodes() throws {
+        let json = #"{"provider":"claude","source":"claudeOAuth","observedAt":819635591,"planName":"Max","notes":[],"credits":[],"windows":[{"kind":{"session":{}},"usedPercent":15,"resetsAt":819636000,"durationMinutes":300}]}"#
+        let snapshot = try JSONDecoder().decode(UsageSnapshot.self, from: Data(json.utf8))
+        XCTAssertEqual(snapshot.session?.usedPercent, 15)
+        XCTAssertNil(snapshot.earlyResets)
+    }
+
+    /// The 2026-12-22 response during the holiday 2x offer: the server already
+    /// counts usage at half rate, so its percentages are shown as they are.
+    func testHolidayOfferResponseIsShownAsTheServerCountsIt() throws {
+        let json = #"{"five_hour":{"utilization":5,"utilization_precise":4.3,"resets_at":"2026-12-22T17:40:00+00:00","locked_reason":null},"seven_day":{"utilization":73,"resets_at":"2026-12-24T14:00:00+00:00"},"extra_usage":{"is_enabled":false,"utilization":null},"meter":{"critical":90,"show_from":70,"warning":75},"spend":{"percent":0,"used":{"amount_minor":0}},"promo_credits":null,"weekly_scoped_shares":[{"allowance_percent_of_weekly":50,"limit_index":2,"used_percent_of_weekly":5}],"limits":[{"kind":"session","percent":5,"resets_at":"2026-12-22T17:40:00+00:00","scope":null},{"kind":"weekly_all","percent":73,"resets_at":"2026-12-24T14:00:00+00:00","scope":null},{"kind":"weekly_scoped","percent":10,"resets_at":"2026-12-24T14:00:00+00:00","scope":{"model":{"display_name":"Fable","id":null},"surface":null}}]}"#
+        let snapshot = try ClaudeOAuthUsageParser.snapshot(from: Data(json.utf8), planName: "Max", observedAt: now)
+        XCTAssertEqual(snapshot.windows.map(\.kind), [.session, .weekly, .weeklyModel("Fable")])
+        XCTAssertEqual(snapshot.windows.map(\.remainingPercent), [95, 27, 90])
+        XCTAssertTrue(snapshot.credits.isEmpty)
+        XCTAssertTrue(snapshot.notes.isEmpty)
+    }
+
     func testNewerPassiveValueKeepsWhatOnlyTheAccountQueryKnows() {
         let reset = now.addingTimeInterval(3_600)
         let account = UsageSnapshot(
@@ -529,6 +586,34 @@ final class PollPolicyTests: XCTestCase {
         state.recordFailure(at: now, retryAfter: 600)
         XCTAssertEqual(policy.nextDelay(for: state, now: now), 600)
         XCTAssertEqual(policy.waitBeforeManualRequest(state: state, now: now), 600)
+    }
+
+    func testRateLimitWaitIsNotDoubled() {
+        let policy = PollPolicy.claude
+        var state = PollState()
+        for _ in 0..<8 { state.recordFailure(at: now, retryAfter: policy.rateLimitedMinimum) }
+        XCTAssertEqual(policy.nextDelay(for: state, now: now), 300)
+
+        // Other failures still back off; an elapsed server wait no longer counts.
+        let later = now.addingTimeInterval(400)
+        state.recordFailure(at: later)
+        XCTAssertEqual(policy.nextDelay(for: state, now: later), policy.backoffMax)
+    }
+
+    func testScheduledDelayRespectsTheServerAndFollowsResets() {
+        let policy = PollPolicy.claude
+        var limited = PollState()
+        limited.recordFailure(at: now, retryAfter: 300)
+        XCTAssertGreaterThan(policy.scheduledDelay(300, state: limited, nextReset: nil, now: now, unit: 0), 300,
+                             "jitter must not ask again before the server's wait is over")
+
+        var healthy = PollState()
+        healthy.recordSuccess(at: now, usageChanged: false)
+        let soon = now.addingTimeInterval(100)
+        XCTAssertEqual(policy.scheduledDelay(300, state: healthy, nextReset: soon, now: now, unit: 0.5), 105)
+        XCTAssertEqual(policy.scheduledDelay(300, state: healthy, nextReset: now.addingTimeInterval(3), now: now, unit: 0.5), policy.minimumSpacing)
+        XCTAssertEqual(policy.scheduledDelay(300, state: healthy, nextReset: now.addingTimeInterval(9_000), now: now, unit: 0.5), 300)
+        XCTAssertGreaterThan(policy.scheduledDelay(300, state: limited, nextReset: soon, now: now, unit: 0.5), 300)
     }
 
     func testManualRequestsHonorMinimumSpacing() {

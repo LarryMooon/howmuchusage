@@ -6,8 +6,8 @@ PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 APP_NAME="${APP_NAME:-Howmuchusage}"
 BUNDLE_ID="${BUNDLE_ID:-com.larrymoon.howmuchusage}"
-VERSION="${VERSION:-2.5.0}"
-BUILD_NUMBER="${BUILD_NUMBER:-12}"
+VERSION="${VERSION:-2.5.1}"
+BUILD_NUMBER="${BUILD_NUMBER:-13}"
 DIST_DIR="${DIST_DIR:-$PROJECT_DIR/dist}"
 RELEASE_DIR="${RELEASE_DIR:-$DIST_DIR/release}"
 APP_DIR="$DIST_DIR/$APP_NAME.app"
@@ -113,7 +113,17 @@ PYTHON
     echo "Submitting for notarization via Xcode: $archive"
     xcodebuild -exportArchive -archivePath "$archive" -exportPath "$work/output" \
       -exportOptionsPlist "$work/ExportOptions.plist" -allowProvisioningUpdates
-    xcodebuild -exportNotarizedApp -archivePath "$archive" -exportPath "$work/notarized"
+    # Apple needs a few minutes, and the status request itself can time out.
+    # Asking again does not sign again, so it needs no keychain approval.
+    local tries=0
+    until xcodebuild -exportNotarizedApp -archivePath "$archive" -exportPath "$work/notarized" >"$work/export.log" 2>&1; do
+      tries=$((tries + 1))
+      if [[ $tries -ge 60 ]] || ! grep -qE "is processing|NSURLErrorDomain" "$work/export.log"; then
+        tail -5 "$work/export.log" >&2
+        exit 1
+      fi
+      sleep 20
+    done
     APP_DIR="$work/notarized/Howmuchusage.app"
     xcrun stapler validate "$APP_DIR"
     return

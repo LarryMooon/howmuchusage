@@ -50,8 +50,8 @@ version and notarization before quitting a running copy. It keeps macOS
 quarantine protections intact.
 
 Manual download:
-[Howmuchusage-2.5.0-universal-macos.zip](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.5.0-universal-macos.zip)
-([SHA-256](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.5.0-universal-macos.zip.sha256)).
+[Howmuchusage-2.5.1-universal-macos.zip](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.5.1-universal-macos.zip)
+([SHA-256](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.5.1-universal-macos.zip.sha256)).
 Move the app to Applications and open it. If verification fails, keep the
 existing copy and check the release source.
 
@@ -112,7 +112,8 @@ is on and the app is running.
 Refresh schedule adapts automatically:
 
 - Codex: every 30 s while usage moves, 60 s normally, 120 s when idle.
-- Claude: every 60 s while usage moves, 120 s normally, 300 s when idle.
+- Claude: every 3 min while usage moves, 4 min normally, 5 min when idle, and
+  right after a window resets. Asking more often gets requests refused.
 - Immediate re-check after wake from sleep, network recovery, opening the
   popover, local Codex/Claude Code activity, and Codex push notifications.
 - Errors back off (30 s → 15 min). A server "slow down" (HTTP 429) is always

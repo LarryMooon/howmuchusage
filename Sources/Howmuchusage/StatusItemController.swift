@@ -637,7 +637,7 @@ final class PalAnimator {
 
 /// Paints pal pixels at one point per pixel, centered in the menu bar.
 final class PalStatusView: NSView {
-    struct Content: Equatable {
+    struct Content: Hashable {
         var pixels: [PalPixel] = []
         var providers: [Provider] = []
         var waiting: [Bool] = []
@@ -656,13 +656,28 @@ final class PalStatusView: NSView {
     static let numbersWidth: CGFloat = 24
 
     var numbers: [Provider: [Number]] = [:] {
-        didSet { if numbers != oldValue { needsDisplay = true } }
+        didSet { if numbers != oldValue { numberTexts = [:]; needsDisplay = true } }
     }
     var numbersLeft = false {
         didSet { if numbersLeft != oldValue { needsDisplay = true } }
     }
     var numbersRight = false {
         didSet { if numbersRight != oldValue { needsDisplay = true } }
+    }
+
+    /// Finished frames; the animation cycles through the same few pictures.
+    private var frames: [FrameKey: CGImage] = [:]
+    private struct FrameKey: Hashable {
+        let content: Content
+        let darkBar: Bool
+    }
+    /// The numbers change every few minutes, the pals up to ten times a
+    /// second, so their styled text is kept between frames.
+    /// Dimmed colors are resolved when made, so each bar color has its own.
+    private var numberTexts: [NumberKey: [NSAttributedString]] = [:]
+    private struct NumberKey: Hashable {
+        let provider: Provider
+        let darkBar: Bool
     }
 
     var onClick: (() -> Void)?
@@ -674,47 +689,83 @@ final class PalStatusView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        let originX = 2 + (numbersLeft ? Self.numbersWidth : 0)
-        drawNumbers()
-        let originY = floor((bounds.height - CGFloat(PixelPals.height)) / 2)
         // The menu bar follows the wallpaper; outlines flip to stay visible.
         let darkBar = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        drawNumbers(darkBar: darkBar)
+        guard !content.pixels.isEmpty, let context = NSGraphicsContext.current?.cgContext,
+              let image = frame(for: content, darkBar: darkBar) else { return }
+        let originX = 2 + (numbersLeft ? Self.numbersWidth : 0) - CGFloat(Self.margin)
+        let originY = floor((bounds.height - CGFloat(PixelPals.height)) / 2) - CGFloat(Self.margin)
+        let rect = CGRect(x: originX, y: originY, width: CGFloat(image.width), height: CGFloat(image.height))
+        context.saveGState()
+        context.interpolationQuality = .none
+        // The view is flipped, images are not.
+        context.translateBy(x: 0, y: rect.midY * 2)
+        context.scaleBy(x: 1, y: -1)
+        context.draw(image, in: rect)
+        context.restoreGState()
+    }
+
+    /// Room around the grid for hops and props that reach past it.
+    static let margin = 4
+
+    /// One bitmap pixel per pal pixel; drawn without smoothing it stays crisp.
+    private func frame(for content: Content, darkBar: Bool) -> CGImage? {
+        let key = FrameKey(content: content, darkBar: darkBar)
+        if let cached = frames[key] { return cached }
+        let width = PixelPals.pairWidth(count: 2) + Self.margin * 2
+        let height = PixelPals.height + Self.margin * 2
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.translateBy(x: CGFloat(Self.margin), y: CGFloat(height - Self.margin))
+        context.scaleBy(x: 1, y: -1)
         for pixel in content.pixels {
             let slot = pixel.slot >= 0 && pixel.slot < content.providers.count ? pixel.slot : 0
             let provider = content.providers.indices.contains(slot) ? content.providers[slot] : .claude
             let waiting = pixel.slot >= 0 && content.waiting.indices.contains(slot) && content.waiting[slot]
             let stale = pixel.slot >= 0 && content.stale.indices.contains(slot) && content.stale[slot]
             let rgb = PalPalette.rgb(pixel.ink, provider: provider, waiting: waiting, darkBar: darkBar)
-            NSColor(
+            context.setFillColor(CGColor(
                 srgbRed: CGFloat((rgb >> 16) & 0xFF) / 255,
                 green: CGFloat((rgb >> 8) & 0xFF) / 255,
                 blue: CGFloat(rgb & 0xFF) / 255,
                 alpha: stale ? 0.55 : 1
-            ).setFill()
-            NSRect(x: originX + CGFloat(pixel.x), y: originY + CGFloat(pixel.y),
-                   width: CGFloat(pixel.width), height: CGFloat(pixel.height)).fill()
+            ))
+            context.fill(CGRect(x: pixel.x, y: pixel.y, width: pixel.width, height: pixel.height))
         }
+        guard let image = context.makeImage() else { return nil }
+        if frames.count >= 64 { frames.removeAll() }
+        frames[key] = image
+        return image
     }
-
     /// Two small rows like the compact bars: same font, color only when it matters.
-    private func drawNumbers() {
+    private func drawNumbers(darkBar: Bool) {
         let rowHeight = bounds.height / 2
         let sides: [(Provider, Bool)] = [(.claude, numbersLeft), (.codex, numbersRight)]
         for (provider, shown) in sides where shown {
-            guard let rows = numbers[provider] else { continue }
             let left = provider == .claude
             let x = left ? 1 : bounds.width - Self.numbersWidth - 1
-            let paragraph = NSMutableParagraphStyle()
-            paragraph.alignment = left ? .right : .left
-            for (index, number) in rows.prefix(2).enumerated() {
-                let color: NSColor = number.level == .good ? .labelColor : UsageStatusView.color(for: number.level)
+            for (index, text) in styledNumbers(for: provider, left: left, darkBar: darkBar).enumerated() {
                 let y = CGFloat(index) * rowHeight + max(0, (rowHeight - 8.5) / 2)
-                number.text.draw(in: NSRect(x: x, y: y, width: Self.numbersWidth - 2, height: 8.5), withAttributes: [
-                    .font: NSFont.monospacedDigitSystemFont(ofSize: 7.4, weight: .bold),
-                    .foregroundColor: color,
-                    .paragraphStyle: paragraph
-                ])
+                text.draw(in: NSRect(x: x, y: y, width: Self.numbersWidth - 2, height: 8.5))
             }
         }
+    }
+
+    private func styledNumbers(for provider: Provider, left: Bool, darkBar: Bool) -> [NSAttributedString] {
+        let key = NumberKey(provider: provider, darkBar: darkBar)
+        if let kept = numberTexts[key] { return kept }
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = left ? .right : .left
+        let texts = (numbers[provider] ?? []).prefix(2).map { number in
+            NSAttributedString(string: number.text, attributes: [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 7.4, weight: .bold),
+                .foregroundColor: number.level == .good ? NSColor.labelColor : UsageStatusView.color(for: number.level),
+                .paragraphStyle: paragraph
+            ])
+        }
+        numberTexts[key] = texts
+        return texts
     }
 }

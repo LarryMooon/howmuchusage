@@ -213,7 +213,15 @@ final class UsageStore: ObservableObject {
 
     func popoverOpened() {
         now = Date()
-        kickAll()
+        Provider.allCases.forEach { kickWhenDue($0) }
+    }
+
+    /// For triggers the user did not ask for by name (opening the popover, a
+    /// new local value): at most as often as active polling, because extra
+    /// requests are what the usage server refuses.
+    private func kickWhenDue(_ provider: Provider) {
+        let last = state(for: provider).poll.lastAttemptAt ?? .distantPast
+        kick(provider, after: max(0, PollPolicy.for(provider).active - Date().timeIntervalSince(last)))
     }
 
     // MARK: - Account actions
@@ -309,7 +317,9 @@ final class UsageStore: ObservableObject {
             if case .needsSetup(.claudeNotConnected) = state(for: provider).connection {
                 delay = policy.idle
             }
-            delay = PollPolicy.jitter(delay, unit: Double.random(in: 0...1))
+            let current = state(for: provider)
+            let nextReset = current.snapshot?.headlineWindows.compactMap(\.resetsAt).filter { $0 > Date() }.min()
+            delay = policy.scheduledDelay(delay, state: current.poll, nextReset: nextReset, now: Date(), unit: Double.random(in: 0...1))
             update(provider) { $0.nextRefreshAt = Date().addingTimeInterval(delay) }
             await wakers[provider]?.sleep(delay)
         }
@@ -363,6 +373,7 @@ final class UsageStore: ObservableObject {
         do {
             let snapshot = try await claude.read(now: Date())
             if settings.claudeConnected { rememberWeeklyPause(snapshot) }
+            bridge.discardIfContradicted(by: snapshot)
             apply(snapshot, to: .claude, countsAsPoll: true)
             let warning = claude.writeBackProblem
             update(.claude) {
@@ -400,7 +411,11 @@ final class UsageStore: ObservableObject {
                 state.poll.lastChangeAt = Date()
             }
         }
-        if countsAsPoll, incoming.source.isActiveAccountQuery { rememberLastValue(incoming, for: provider) }
+        // Saved as shown, so a known early reset survives a relaunch too.
+        if countsAsPoll, incoming.source.isActiveAccountQuery,
+           let shown = states[provider]?.snapshot, shown.source.isActiveAccountQuery {
+            rememberLastValue(shown, for: provider)
+        }
         now = Date()
     }
 
@@ -500,7 +515,7 @@ final class UsageStore: ObservableObject {
             if let bridgeChange, bridgeChange != lastBridgeChange {
                 lastBridgeChange = bridgeChange
                 loadBridge()
-                kick(.claude)
+                kickWhenDue(.claude)
             }
             if settings.menuBarStyle == .pals {
                 let meter = activityMeter

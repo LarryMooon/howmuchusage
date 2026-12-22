@@ -43,8 +43,10 @@ public struct PollPolicy: Equatable, Sendable {
     public static let codex = PollPolicy(active: 30, base: 60, idle: 120, minimumSpacing: 10)
 
     /// The Claude usage endpoint is unofficial and rate limits aggressive
-    /// clients, so it is polled more conservatively.
-    public static let claude = PollPolicy(active: 60, base: 120, idle: 300, minimumSpacing: 45)
+    /// clients. Measured 2026-12-22 over 326 requests: with one success in the
+    /// last five minutes 3% were refused, with two 23%, with three 64%, and
+    /// each refusal costs five minutes. Every minute was too often.
+    public static let claude = PollPolicy(active: 180, base: 240, idle: 300, minimumSpacing: 45)
 
     public static func `for`(_ provider: Provider) -> PollPolicy {
         switch provider {
@@ -70,11 +72,40 @@ public struct PollPolicy: Equatable, Sendable {
             delay = base
         }
 
-        if let until = state.retryAfterUntil {
-            delay = max(delay, until.timeIntervalSince(now))
+        // "Slow down" already names its wait; doubling on top of it would only
+        // keep an old value on screen longer.
+        if let until = state.retryAfterUntil, until > now {
+            delay = until.timeIntervalSince(now)
         }
         return max(delay, minimumSpacing)
     }
+
+    /// The delay to sleep: spread by jitter, but never shorter than a wait the
+    /// server asked for, and ending just after the next window reset so the
+    /// new window's value replaces the assumed one right away.
+    public func scheduledDelay(
+        _ delay: TimeInterval,
+        state: PollState,
+        nextReset: Date?,
+        now: Date,
+        unit: Double
+    ) -> TimeInterval {
+        var result = Self.jitter(delay, unit: unit)
+        if state.consecutiveFailures == 0, let nextReset, nextReset > now {
+            let afterReset = nextReset.timeIntervalSince(now) + Self.resetSettle
+            result = min(result, max(afterReset, minimumSpacing))
+        }
+        if let until = state.retryAfterUntil, until > now {
+            // Later by up to a fifth, never earlier. A fixed five minutes ran
+            // in step with another five-minute poller of the same login.
+            let wait = until.timeIntervalSince(now)
+            result = max(wait + 1, wait * (1 + 0.2 * max(0, min(1, unit))))
+        }
+        return result
+    }
+
+    /// Time the server gets to roll a window over before it is asked.
+    public static let resetSettle: TimeInterval = 5
 
     /// Seconds to wait before an out-of-schedule request is allowed.
     public func waitBeforeManualRequest(state: PollState, now: Date) -> TimeInterval {
