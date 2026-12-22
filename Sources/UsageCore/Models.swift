@@ -63,6 +63,12 @@ public struct UsageWindow: Codable, Hashable, Sendable {
         return resetsAt <= now
     }
 
+    /// The same quota window: same kind, reset times that agree.
+    public func isSameWindow(as other: UsageWindow) -> Bool {
+        guard kind == other.kind, let resetsAt, let otherResets = other.resetsAt else { return false }
+        return abs(resetsAt.timeIntervalSince(otherResets)) <= UsageSnapshot.sameWindowTolerance
+    }
+
     public var shortLabel: String {
         switch kind {
         case .session:
@@ -148,6 +154,10 @@ public struct UsageSnapshot: Codable, Equatable, Sendable {
     public var notes: [String]
     /// Dollar-denominated balances (e.g. Claude cloud session credits).
     public var credits: [CreditBalance]
+    /// Windows whose usage the account query saw drop before their reset
+    /// time: a one-time reset, a plan change. Optional so values saved by
+    /// older versions still decode. See `merged`.
+    public var earlyResets: [UsageWindow]?
 
     public init(
         provider: Provider,
@@ -217,7 +227,20 @@ public struct UsageSnapshot: Codable, Equatable, Sendable {
         guard let previous else { return incoming }
         // A passive value can be old news stamped as new (see isStale).
         if incoming.isStale(comparedTo: previous) { return previous }
+        let earlyResets = knownEarlyResets(previous: previous, incoming: incoming)
+        // After an early reset "higher means newer" no longer holds: an idle
+        // session still carries the value from before it. Until the regular
+        // reset a passive value counts only close to what is already known.
+        if !incoming.source.isActiveAccountQuery,
+           incoming.windows.contains(where: { window in
+               guard earlyResets.contains(where: { $0.isSameWindow(as: window) }),
+                     let known = previous.windows.first(where: { $0.isSameWindow(as: window) }) else { return false }
+               return window.usedPercent > known.usedPercent + earlyResetGrowthLimit
+           }) {
+            return previous
+        }
         var merged = newest([previous, incoming]) ?? incoming
+        merged.earlyResets = earlyResets.isEmpty ? nil : earlyResets
         if merged.planName == nil { merged.planName = incoming.planName ?? previous.planName }
         if merged.accountLabel == nil { merged.accountLabel = incoming.accountLabel ?? previous.accountLabel }
         if merged.credits.isEmpty { merged.credits = incoming.credits.isEmpty ? previous.credits : incoming.credits }
@@ -231,6 +254,30 @@ public struct UsageSnapshot: Codable, Equatable, Sendable {
         return merged
     }
 
+    /// Growth between two account queries a passive value may claim after an
+    /// early reset, in percent points.
+    static let earlyResetGrowthLimit: Double = 5
+
+    /// Early resets still in force after `incoming` arrives: known ones whose
+    /// window is still running, plus windows this account query shows lower
+    /// than the value on screen (by more than rounding). 2026-12-21 10:55: weekly went from 97%
+    /// to 48% and Fable from 99% to 0% three days before their reset time.
+    private static func knownEarlyResets(previous: UsageSnapshot, incoming: UsageSnapshot) -> [UsageWindow] {
+        var known = previous.earlyResets ?? []
+        guard previous.provider == incoming.provider, incoming.source.isActiveAccountQuery,
+              incoming.observedAt >= previous.observedAt else { return known }
+        known.removeAll { old in
+            incoming.windows.contains { $0.kind == old.kind && !$0.isSameWindow(as: old) }
+        }
+        for window in incoming.windows {
+            guard let before = previous.windows.first(where: { $0.isSameWindow(as: window) }),
+                  window.usedPercent < before.usedPercent - 2,
+                  !known.contains(where: { $0.isSameWindow(as: window) }) else { continue }
+            known.append(window)
+        }
+        return known
+    }
+
     /// Two reset times this close belong to the same quota window. Server
     /// times differ slightly by source (whole seconds vs. microseconds), and
     /// a new window resets at least five hours after the one before it.
@@ -242,9 +289,10 @@ public struct UsageSnapshot: Codable, Equatable, Sendable {
     /// Claude Code passes each session's last-known `rate_limits` to the
     /// statusline, and the bridge stamps them with the time of writing. An
     /// idle session that redraws its statusline therefore reports an old
-    /// value as "just observed". Within one window usage never goes down
-    /// (7,670 `/usage` samples over six days: no drop outside a reset), so a lower
-    /// value for the same window, or a value for an older window, is stale.
+    /// value as "just observed". Within one window usage does not go down on
+    /// its own, so a lower value for the same window, or a value for an older
+    /// window, is stale. Early resets are the exception; only an account
+    /// query can tell those apart (see `merged`).
     /// Account queries are never judged stale: they are the server's answer.
     public func isStale(comparedTo reference: UsageSnapshot) -> Bool {
         guard !source.isActiveAccountQuery, provider == reference.provider else { return false }

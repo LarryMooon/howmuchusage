@@ -213,6 +213,12 @@ public struct ClaudeUsageClient: Sendable {
             throw ClaudeProviderError.badResponse
         }
 
+        if http.statusCode != 200 {
+            // Status and server wait only, so a stuck value can be explained later.
+            let wait = http.value(forHTTPHeaderField: "Retry-After") ?? "none"
+            usageLog.notice("usage request: HTTP \(http.statusCode), Retry-After \(wait, privacy: .public)")
+        }
+
         switch http.statusCode {
         case 200:
             return data

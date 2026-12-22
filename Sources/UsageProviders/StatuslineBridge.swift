@@ -108,6 +108,19 @@ public struct StatuslineBridge: Sendable {
         return ClaudeStatuslineParser.snapshot(fromBridgeFile: data)
     }
 
+    /// Drops the saved value when a newer account query shows less usage in
+    /// the same window (an early reset). `runBridge` refuses values below the
+    /// saved one, so it would otherwise refuse every live value until the
+    /// window's regular reset.
+    public func discardIfContradicted(by account: UsageSnapshot) {
+        guard account.source.isActiveAccountQuery, let saved = latestSnapshot(),
+              saved.observedAt < account.observedAt,
+              saved.windows.contains(where: { old in
+                  account.windows.contains { $0.isSameWindow(as: old) && $0.usedPercent < old.usedPercent - 0.5 }
+              }) else { return }
+        try? FileManager.default.removeItem(at: bridgeFile)
+    }
+
     public func bridgeFileModificationDate() -> Date? {
         (try? FileManager.default.attributesOfItem(atPath: bridgeFile.path))?[.modificationDate] as? Date
     }

@@ -25,6 +25,12 @@ HQ's guard reads `claude -p /usage` every minute: 7,670 samples from
 2026-12-10 to 12-15, no drop outside a reset. So within one window a lower
 value can only be an old one.
 
+**Corrected 2026-12-22:** usage can drop before the reset time. On 2026-12-21
+the same log shows weekly 97% -> 48% and Fable 99% -> 0% (a one-time reset or
+plan change does this). `merged` now remembers such a drop when the account
+query reports it, and `StatuslineBridge.discardIfContradicted` clears a saved
+value that is higher than the account's.
+
 ## Guidance
 
 - A timestamp you add when you *receive* data is not the time the data was
