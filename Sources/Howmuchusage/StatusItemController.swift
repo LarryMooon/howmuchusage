@@ -13,6 +13,7 @@ final class StatusItemController: NSObject {
     private let pals = PalAnimator()
     private var palTimer: Timer?
     private var palTimerInterval: TimeInterval = 0
+    private var screensAsleep = false
     private let popover = NSPopover()
     private var cancellables = Set<AnyCancellable>()
     private var observers: [NSObjectProtocol] = []
@@ -101,6 +102,7 @@ final class StatusItemController: NSObject {
         timer.tolerance = 1
         RunLoop.main.add(timer, forMode: .common)
         fitTimer = timer
+        observeScreenSleep()
     }
 
     /// True when macOS left the item off the visible menu bar for lack of room.
@@ -320,6 +322,11 @@ final class StatusItemController: NSObject {
             return
         }
         pals.still = false
+        // Nobody is watching: hold the current frame until the screen is back.
+        guard !screensAsleep else {
+            stopPalTimer()
+            return
+        }
         let interval = pals.tickInterval
         guard palTimer == nil || abs(interval - palTimerInterval) > 0.001 else { return }
         stopPalTimer()
@@ -334,6 +341,18 @@ final class StatusItemController: NSObject {
         RunLoop.main.add(timer, forMode: .common)
         palTimer = timer
         palTimerInterval = interval
+    }
+
+    private func observeScreenSleep() {
+        let center = NSWorkspace.shared.notificationCenter
+        for (name, asleep) in [(NSWorkspace.screensDidSleepNotification, true), (NSWorkspace.screensDidWakeNotification, false)] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in
+                    self?.screensAsleep = asleep
+                    self?.render()
+                }
+            })
+        }
     }
 
     private func stopPalTimer() {
@@ -580,24 +599,30 @@ final class PalAnimator {
 
     /// The timer runs as fast as the liveliest pal needs.
     var tickInterval: TimeInterval {
-        if scene != nil { return 0.1 }
-        let fastest = pals.map { PalActivity.frameInterval(level: $0.mood.activity, sleeping: $0.mood.sleeping) }.min() ?? 0.65
-        return min(fastest, 0.65)
+        // Eyes reopen after one beat, whatever the pals are doing.
+        if scene != nil || !blinkUntil.isEmpty { return PalActivity.beat }
+        let resting = PalActivity.frameInterval(level: 0, sleeping: false)
+        let fastest = pals.map { PalActivity.frameInterval(level: $0.mood.activity, sleeping: $0.mood.sleeping) }.min() ?? resting
+        return min(fastest, resting)
     }
 
     /// Advances what is due; true when the picture changed.
     func tick(now: Date) -> Bool {
         guard !still else { return false }
         var changed = false
+        for (provider, until) in blinkUntil where now >= until {
+            blinkUntil[provider] = nil
+            changed = true
+        }
         for pal in pals {
             let interval = PalActivity.frameInterval(level: pal.mood.activity, sleeping: pal.mood.sleeping)
-            if now.timeIntervalSince(lastStep[pal.provider] ?? .distantPast) >= interval * 0.95 {
+            if now.timeIntervalSince(lastStep[pal.provider] ?? .distantPast) >= interval - PalActivity.beat / 2 {
                 frames[pal.provider, default: 0] += 1
                 lastStep[pal.provider] = now
                 changed = true
             }
             if now >= nextBlink[pal.provider] ?? .distantPast {
-                blinkUntil[pal.provider] = now.addingTimeInterval(0.15)
+                blinkUntil[pal.provider] = now.addingTimeInterval(PalActivity.beat * 0.75)
                 nextBlink[pal.provider] = now.addingTimeInterval(.random(in: 3...7))
                 changed = true
             }
@@ -671,7 +696,7 @@ final class PalStatusView: NSView {
         let content: Content
         let darkBar: Bool
     }
-    /// The numbers change every few minutes, the pals up to ten times a
+    /// The numbers change every few minutes, the pals up to five times a
     /// second, so their styled text is kept between frames.
     /// Dimmed colors are resolved when made, so each bar color has its own.
     private var numberTexts: [NumberKey: [NSAttributedString]] = [:]

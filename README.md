@@ -69,7 +69,7 @@ existing copy and check the release source.
   lower gauge the week. Pick a fox, long cat, whale or snail for Claude and
   for Codex. They breathe while idle, walk while Codex or Claude Code works
   on this Mac and run when busy (from the output-token counts in the local
-  logs over the last minute, checked about every 10 seconds after logs are written), sleep when a limit is used up, and sometimes play
+  logs over the last minute, checked about every 20 seconds after logs are written), sleep when a limit is used up, and sometimes play
   together. Optional numbers beside them: Claude's on the left, Codex's on
   the right. A single known limit appears once. Resumed Codex threads and
   Claude Code subagents count toward motion. The animation is an estimate

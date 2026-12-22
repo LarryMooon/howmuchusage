@@ -1,5 +1,10 @@
 # Howmuchusage Release Notes
 
+## 2.5.2
+
+- Relaunching (after an update, for example) no longer asks Claude's server again right away, which it often refused. The app shows the saved value and continues its 3 to 5 minute schedule, including a wait the server asked for.
+- Less CPU for the pixel pals: both move on one shared beat, they hold still while the display is asleep, and session logs are searched without converting them to text.
+
 ## 2.5.1
 
 - Claude's value no longer gets stuck as often: the app asks the usage server every 3 to 5 minutes instead of every minute, which it kept refusing, and opening the popover no longer adds a request when the value is fresh.

@@ -615,6 +615,17 @@ final class StatuslineBridgeTests: XCTestCase {
         XCTAssertEqual(try stored().session?.usedPercent, 3, "a new window after the reset is accepted")
     }
 
+    func testActivityLinesMatchBytes() {
+        func find(_ text: String, midLine: Bool = false) -> [String] {
+            LocalActivityMeter.lines(in: Data(text.utf8), containing: "\"n\"", startsMidLine: midLine)
+                .map { String(decoding: $0, as: UTF8.self) }
+        }
+        XCTAssertEqual(find(""), [])
+        XCTAssertEqual(find("a\nb"), [])
+        XCTAssertEqual(find("{\"n\":1,\"n\":2}\n한글\n{\"n\":3}"), ["{\"n\":1,\"n\":2}", "{\"n\":3}"])
+        XCTAssertEqual(find("cut \"n\"\n\n{\"n\":4}\n", midLine: true), ["{\"n\":4}"], "the partial first line is dropped")
+    }
+
     /// After the weekly value dropped early (2026-12-21) the bridge kept 75%
     /// and refused every live value below it, 1,100 times in one day.
     func testAccountValueClearsABridgeFileStuckOnAHigherOne() throws {

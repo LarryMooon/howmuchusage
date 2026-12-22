@@ -42,7 +42,7 @@ public struct LocalActivityMeter: Sendable {
         var total = 0
         for file in recentFiles(in: codexRoot, since: start) {
             var previous: Int?
-            for line in lines(of: file) where line.contains("\"token_count\"") {
+            for line in lines(of: file, containing: "\"token_count\"") {
                 guard let entry = json(line),
                       let when = (entry["timestamp"] as? String).flatMap(ISO8601.parse),
                       let payload = entry["payload"] as? [String: Any],
@@ -69,7 +69,7 @@ public struct LocalActivityMeter: Sendable {
     func claudeTokens(since start: Date, now: Date) -> Int {
         var largest: [String: Int] = [:]
         for file in recentFiles(in: claudeRoot, since: start, claudeProjects: true) {
-            for line in lines(of: file) where line.contains("\"output_tokens\"") {
+            for line in lines(of: file, containing: "\"output_tokens\"") {
                 guard let entry = json(line),
                       let when = (entry["timestamp"] as? String).flatMap(ISO8601.parse),
                       when >= start, when <= now,
@@ -108,21 +108,44 @@ public struct LocalActivityMeter: Sendable {
         return files
     }
 
-    private func lines(of url: URL) -> [Substring] {
+    /// Only the lines with `needle`. Searches the raw bytes: turning half a
+    /// megabyte per session into text every few seconds cost more CPU than
+    /// everything else the meter does.
+    private func lines(of url: URL, containing needle: String) -> [Data] {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return [] }
         defer { try? handle.close() }
         guard let size = try? handle.seekToEnd() else { return [] }
         let offset = size > UInt64(tailBytes) ? size - UInt64(tailBytes) : 0
         guard (try? handle.seek(toOffset: offset)) != nil,
               let data = try? handle.readToEnd() else { return [] }
-        var text = Substring(String(decoding: data, as: UTF8.self))
-        if offset > 0, let newline = text.firstIndex(of: "\n") {
-            text = text[text.index(after: newline)...] // drop the partial first line
-        }
-        return text.split(separator: "\n", omittingEmptySubsequences: true)
+        return Self.lines(in: data, containing: needle, startsMidLine: offset > 0)
     }
 
-    private func json(_ line: Substring) -> [String: Any]? {
-        try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
+    static func lines(in data: Data, containing needle: String, startsMidLine: Bool) -> [Data] {
+        let needle = Array(needle.utf8)
+        let newline = UInt8(ascii: "\n")
+        return data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> [Data] in
+            guard let base = bytes.baseAddress else { return [] }
+            var found: [Data] = []
+            var position = 0
+            while position < bytes.count,
+                  let hit = memmem(base + position, bytes.count - position, needle, needle.count) {
+                let match = base.distance(to: UnsafeRawPointer(hit))
+                var start = match
+                while start > 0, bytes[start - 1] != newline { start -= 1 }
+                let end = memchr(base + match, Int32(newline), bytes.count - match)
+                    .map { base.distance(to: UnsafeRawPointer($0)) } ?? bytes.count
+                // The tail may begin inside a line; that one is incomplete.
+                if start > 0 || !startsMidLine {
+                    found.append(Data(bytes[start..<end]))
+                }
+                position = end + 1
+            }
+            return found
+        }
+    }
+
+    private func json(_ line: Data) -> [String: Any]? {
+        try? JSONSerialization.jsonObject(with: line) as? [String: Any]
     }
 }

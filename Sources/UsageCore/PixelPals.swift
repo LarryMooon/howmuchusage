@@ -141,13 +141,23 @@ public enum PalActivity {
         tokensPerMinute <= 0 ? 0 : tokensPerMinute < 2_000 ? 1 : 2
     }
 
+    /// One beat of the animation clock. macOS redraws the menu bar item and
+    /// its copies for every change (about 13 ms of CPU each), so nothing moves
+    /// faster than this, and every interval is a whole number of beats: two
+    /// pals then change in the same redraw instead of two.
+    public static let beat: TimeInterval = 0.2
+
     /// Seconds per animation frame at each level; sleeping pals breathe slowly.
     public static func frameInterval(level: Int, sleeping: Bool) -> TimeInterval {
-        if sleeping { return 1.1 }
+        beat * Double(beats(level: level, sleeping: sleeping))
+    }
+
+    public static func beats(level: Int, sleeping: Bool) -> Int {
+        if sleeping { return 8 }
         switch level {
-        case 2: return 0.11
-        case 1: return 0.2
-        default: return 0.65
+        case 2: return 1
+        case 1: return 2
+        default: return 4
         }
     }
 }
