@@ -162,6 +162,7 @@ public final class ClaudeCredentialStore: @unchecked Sendable {
 
 public struct ClaudeUsageClient: Sendable {
     public static let endpoint = URL(string: "https://api.anthropic.com/api/oauth/usage")!
+    public static let profileEndpoint = URL(string: "https://api.anthropic.com/api/oauth/profile")!
 
     private let session: URLSession
     private let userAgent: String
@@ -194,7 +195,16 @@ public struct ClaudeUsageClient: Sendable {
 
     /// The unparsed response body (contains usage numbers only, no tokens).
     public func fetchRaw(token: String, now: Date = Date()) async throws -> Data {
-        var request = URLRequest(url: Self.endpoint)
+        try await get(Self.endpoint, token: token, now: now)
+    }
+
+    /// The account's plan and age, plus name and email: never store or log it.
+    func fetchProfile(token: String, now: Date = Date()) async throws -> Data {
+        try await get(Self.profileEndpoint, token: token, now: now)
+    }
+
+    private func get(_ url: URL, token: String, now: Date) async throws -> Data {
+        var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
@@ -216,7 +226,7 @@ public struct ClaudeUsageClient: Sendable {
         if http.statusCode != 200 {
             // Status and server wait only, so a stuck value can be explained later.
             let wait = http.value(forHTTPHeaderField: "Retry-After") ?? "none"
-            usageLog.notice("usage request: HTTP \(http.statusCode), Retry-After \(wait, privacy: .public)")
+            usageLog.notice("\(url.lastPathComponent, privacy: .public) request: HTTP \(http.statusCode), Retry-After \(wait, privacy: .public)")
         }
 
         switch http.statusCode {
@@ -263,6 +273,8 @@ public final class ClaudeProvider: @unchecked Sendable {
     /// Why the last renewal failed, repeated while the retry backoff lasts.
     private var lastRefreshFailure: ClaudeProviderError?
     private var writeBackProblemStorage: String?
+    /// The login the double usage offer was last checked for, and the answer.
+    private var promotionCheck: (token: String, end: Date?)?
 
     /// Set when a renewal worked here but could not be saved for Claude Code.
     public var writeBackProblem: String? {
@@ -334,6 +346,25 @@ public final class ClaudeProvider: @unchecked Sendable {
             }
             return try await fetch(with: reloaded, now: now)
         }
+    }
+
+    /// When Claude's double usage offer ends for the signed-in account, or nil
+    /// when it does not apply. Asks once per login, and only during the offer.
+    public func doubleUsageEnd(now: Date = Date()) async -> Date? {
+        guard ClaudePromotion.isRunning(at: now),
+              let credentials = try? await credentials(reload: false) else { return nil }
+        let known = locked { promotionCheck }
+        if let known, known.token == credentials.accessToken { return known.end }
+        guard !credentials.isExpired(now: now),
+              let profile = try? await client.fetchProfile(token: credentials.accessToken, now: now) else {
+            // Usually the same account on a renewed login: keep the answer
+            // until the next check gets through.
+            return known?.end
+        }
+        let end = ClaudePromotion.doubleUsageEnd(profile: profile, now: now)
+        locked { promotionCheck = (credentials.accessToken, end) }
+        usageLog.notice("double usage offer: \(end == nil ? "does not apply" : "applies", privacy: .public)")
+        return end
     }
 
     /// A failed write-back leaves this app on a renewed login that only lives

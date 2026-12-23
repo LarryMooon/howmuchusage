@@ -62,6 +62,8 @@ final class UsageStore: ObservableObject {
     /// How hard each service works on this Mac right now (0 resting, 1 working,
     /// 2 busy), from local output-token counts. Only read for the pixel pals.
     @Published private(set) var activityLevel: [Provider: Int] = [:]
+    /// Until when Claude counts usage half for this account; nil without the offer.
+    @Published private(set) var doubleUsageEnd: Date?
     private let activityMeter = LocalActivityMeter()
     private var measureActivity = false
 
@@ -116,6 +118,8 @@ final class UsageStore: ObservableObject {
         for provider in Provider.allCases {
             loops[provider] = Task { [weak self] in await self?.runLoop(provider) }
         }
+
+        Task { await checkDoubleUsage() }
 
         clock = repeatingTimer(interval: 15) { [weak self] in self?.now = Date() }
         activityTimer = repeatingTimer(interval: 10) { [weak self] in self?.checkLocalActivity() }
@@ -239,6 +243,7 @@ final class UsageStore: ObservableObject {
         UserDefaults.standard.removeObject(forKey: Self.lastValueKey(.claude))
         UserDefaults.standard.removeObject(forKey: Self.claudePollKey)
         update(.claude) { $0.snapshot = nil }
+        doubleUsageEnd = nil
         settings.claudeConnected = false
         claude.setKeychainAllowed(false)
         update(.claude) { $0.connection = .needsSetup(.claudeNotConnected) }
@@ -383,6 +388,7 @@ final class UsageStore: ObservableObject {
             bridge.discardIfContradicted(by: snapshot)
             apply(snapshot, to: .claude, countsAsPoll: true)
             if settings.claudeConnected { rememberClaudePoll() }
+            Task { await checkDoubleUsage() }
             let warning = claude.writeBackProblem
             update(.claude) {
                 $0.connection = .connected
@@ -404,6 +410,12 @@ final class UsageStore: ObservableObject {
             }
             update(.claude) { $0.connection = connection }
         }
+    }
+
+    private func checkDoubleUsage() async {
+        guard settings.claudeConnected else { return }
+        let end = await claude.doubleUsageEnd()
+        doubleUsageEnd = settings.claudeConnected ? end : nil
     }
 
     /// Newest observation wins; every source reports server-side values.

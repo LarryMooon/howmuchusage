@@ -84,9 +84,12 @@ public struct UsageWindow: Codable, Hashable, Sendable {
 
     /// Per-model weekly caps are shown in the app; other API-specific
     /// windows (often internal codenames) are only listed by the probe.
-    public var isNamedModelLimit: Bool {
-        if case .weeklyModel = kind { return true }
-        return false
+    public var isNamedModelLimit: Bool { modelName != nil }
+
+    /// "Fable" for a weekly limit that covers one model.
+    public var modelName: String? {
+        if case .weeklyModel(let name) = kind { return name }
+        return nil
     }
 
     public var title: String {

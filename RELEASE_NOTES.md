@@ -1,5 +1,10 @@
 # Howmuchusage Release Notes
 
+## 2.6.0
+
+- Claude's Fable limit shows in the popover right away, under the weekly limit, without opening the details.
+- During Claude's holiday offer (until 3 January 2027, 16:00 PT), a small blue "2x" marks the five-hour and weekly limits, as in the Claude app. It shows only when the plan and the account's age qualify.
+
 ## 2.5.3
 
 - The number next to a pixel pal reads "100%" again; the percent sign was cut off.

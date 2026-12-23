@@ -134,7 +134,7 @@ struct ServiceSection: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(UIText.t("모델별 한도와 출처 보기", "Show per-model limits and source"))
+                .help(UIText.t("출처와 자세한 정보 보기", "Show source and details"))
                 Spacer()
                 Text(statusText(state: state, lines: lines))
                     .font(.system(size: 11))
@@ -146,13 +146,21 @@ struct ServiceSection: View {
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
+            let doubled = store.doubleUsageEnd.flatMap { $0 > store.now ? $0 : nil }
             ForEach(lines.indices, id: \.self) { index in
-                UsageRow(line: lines[index], now: store.now)
+                // Headline lines are the five-hour and weekly limits, the two
+                // the Claude app marks; it leaves per-model limits unmarked.
+                UsageRow(line: lines[index], now: store.now, hasDoubleColumn: doubled != nil,
+                         doubledUntil: provider == .claude ? doubled : nil)
+            }
+            ForEach(modelWindows, id: \.self) { window in
+                UsageRow(line: UsageDisplay.line(for: window, freshness: freshness ?? .stale, now: store.now),
+                         name: window.modelName, now: store.now, hasDoubleColumn: doubled != nil)
             }
 
             if expanded, let snapshot = state.snapshot {
                 VStack(alignment: .leading, spacing: 6) {
-                    ForEach(snapshot.extraWindows.filter(\.isNamedModelLimit), id: \.self) { window in
+                    ForEach(snapshot.extraWindows.filter { $0.isNamedModelLimit && !modelWindows.contains($0) }, id: \.self) { window in
                         CompactUsageRow(window: window,
                                         line: UsageDisplay.line(for: window, freshness: freshness ?? .stale, now: store.now),
                                         now: store.now)
@@ -177,6 +185,13 @@ struct ServiceSection: View {
 
             ConnectionView(store: store, provider: provider, state: state)
         }
+    }
+
+    /// Claude's per-model limits (Fable) show without a click. Codex names
+    /// are too long for a row, so those stay behind the chevron.
+    private var modelWindows: [UsageWindow] {
+        guard provider == .claude else { return [] }
+        return store.state(for: provider).snapshot?.extraWindows.filter(\.isNamedModelLimit) ?? []
     }
 
     private func statusText(state: ProviderState, lines: [DisplayLine]) -> String {
@@ -273,13 +288,27 @@ enum PalImage {
 
 struct UsageRow: View {
     let line: DisplayLine
+    var name: String?
     let now: Date
+    /// Keeps the bars of every row aligned while some rows carry "2x".
+    var hasDoubleColumn = false
+    var doubledUntil: Date?
 
     var body: some View {
         HStack(spacing: 10) {
-            Text(UIText.windowLabel(line.label))
-                .font(.system(size: 12))
-                .frame(width: 34, alignment: .leading)
+            HStack(spacing: 3) {
+                Text(name ?? UIText.windowLabel(line.label))
+                    .font(.system(size: 12))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .frame(width: 34, alignment: .leading)
+                if hasDoubleColumn {
+                    Text(doubledUntil == nil ? "" : "2x")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.blue)
+                        .frame(width: 14, alignment: .leading)
+                }
+            }
             UsageBar(remaining: line.isPaused ? 0 : line.remainingPercent ?? 0, level: line.level)
             Text(percentText)
                 .font(.system(size: 13, weight: .bold))
@@ -314,6 +343,13 @@ struct UsageRow: View {
     }
 
     private var helpText: String {
+        guard let doubledUntil else { return resetHelp }
+        let offer = UIText.t("2배 이벤트: 쓴 양이 절반만 계산돼요 (\(UIText.resetTime(doubledUntil, now: now))까지)",
+                             "2x usage until \(UIText.resetTime(doubledUntil, now: now)): what you use counts half")
+        return resetHelp.isEmpty ? offer : resetHelp + "\n" + offer
+    }
+
+    private var resetHelp: String {
         if line.isPaused {
             return UIText.t("주간 한도를 다 써서 세션도 쉬는 중", "Weekly limit used up, so the session is paused") + (line.resetsAt.map { UIText.t(" · \(UIText.resetTime($0, now: now)) 초기화", " · resets \(UIText.resetTime($0, now: now))") } ?? "")
         }
