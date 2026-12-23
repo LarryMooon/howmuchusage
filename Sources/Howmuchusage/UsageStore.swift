@@ -63,6 +63,7 @@ final class UsageStore: ObservableObject {
     /// 2 busy), from local output-token counts. Only read for the pixel pals.
     @Published private(set) var activityLevel: [Provider: Int] = [:]
     private let activityMeter = LocalActivityMeter()
+    private var measureActivity = false
 
     let settings: AppSettings
     private let codex: CodexProvider
@@ -236,6 +237,7 @@ final class UsageStore: ObservableObject {
     func disconnectClaude() {
         UserDefaults.standard.removeObject(forKey: Self.weeklyPauseKey)
         UserDefaults.standard.removeObject(forKey: Self.lastValueKey(.claude))
+        UserDefaults.standard.removeObject(forKey: Self.claudePollKey)
         update(.claude) { $0.snapshot = nil }
         settings.claudeConnected = false
         claude.setKeychainAllowed(false)
@@ -302,6 +304,11 @@ final class UsageStore: ObservableObject {
     // MARK: - Loop
 
     private func runLoop(_ provider: Provider) async {
+        let launch = launchDelay(provider)
+        if launch > 0 {
+            update(provider) { $0.nextRefreshAt = Date().addingTimeInterval(launch) }
+            await wakers[provider]?.sleep(launch)
+        }
         while !Task.isCancelled {
             await refresh(provider)
             let policy = PollPolicy.for(provider)
@@ -375,6 +382,7 @@ final class UsageStore: ObservableObject {
             if settings.claudeConnected { rememberWeeklyPause(snapshot) }
             bridge.discardIfContradicted(by: snapshot)
             apply(snapshot, to: .claude, countsAsPoll: true)
+            if settings.claudeConnected { rememberClaudePoll() }
             let warning = claude.writeBackProblem
             update(.claude) {
                 $0.connection = .connected
@@ -383,6 +391,7 @@ final class UsageStore: ObservableObject {
         } catch {
             let providerError = error as? ClaudeProviderError
             update(.claude) { $0.poll.recordFailure(at: Date(), retryAfter: providerError?.retryAfter) }
+            if case .rateLimited? = providerError { rememberClaudePoll() }
             let connection: ConnectionState
             switch providerError {
             case .keychainNotAllowed?: connection = .needsSetup(.claudeNotConnected)
@@ -441,6 +450,41 @@ final class UsageStore: ObservableObject {
         }
     }
 
+    private static let claudePollKey = "claudePoll"
+
+    /// When the Claude server last answered, kept across relaunches. Failures
+    /// without an answer (no network) are not kept: those may retry at once.
+    private func rememberClaudePoll() {
+        let poll = state(for: .claude).poll
+        var saved: [String: Date] = [:]
+        saved["answered"] = poll.lastAttemptAt
+        saved["retryAfter"] = poll.retryAfterUntil
+        UserDefaults.standard.set(saved, forKey: Self.claudePollKey)
+    }
+
+    private func restoreClaudePoll() {
+        guard state(for: .claude).snapshot != nil,
+              let saved = UserDefaults.standard.dictionary(forKey: Self.claudePollKey),
+              // A time in the future means the clock was changed: ask at once.
+              let answered = saved["answered"] as? Date, answered <= Date() else { return }
+        update(.claude) {
+            $0.poll.lastAttemptAt = answered
+            $0.poll.retryAfterUntil = saved["retryAfter"] as? Date
+        }
+    }
+
+    /// Codex reads are local and cheap; only Claude waits after a relaunch.
+    private func launchDelay(_ provider: Provider) -> TimeInterval {
+        guard provider == .claude else { return 0 }
+        let current = state(for: provider)
+        let policy = PollPolicy.for(provider)
+        let now = Date()
+        let delay = policy.launchDelay(state: current.poll, now: now)
+        guard delay > 0 else { return 0 }
+        let nextReset = current.snapshot?.headlineWindows.compactMap(\.resetsAt).filter { $0 > now }.min()
+        return policy.scheduledDelay(delay, state: current.poll, nextReset: nextReset, now: now, unit: 0.5)
+    }
+
     /// What a pixel pal shows for a service: remaining quota of the two
     /// headline rows; a used-up or paused limit sleeps, no value waits.
     func palMood(for provider: Provider) -> (mood: PalMood, stale: Bool) {
@@ -479,6 +523,7 @@ final class UsageStore: ObservableObject {
                                 observedAt: Date(timeIntervalSince1970: observed)), to: .claude, countsAsPoll: false)
         }
         loadBridge()
+        restoreClaudePoll()
         lastCodexLogChange = codexLog.newestModificationDate()
         lastBridgeChange = bridge.bridgeFileModificationDate()
     }
@@ -517,7 +562,9 @@ final class UsageStore: ObservableObject {
                 loadBridge()
                 kickWhenDue(.claude)
             }
-            if settings.menuBarStyle == .pals {
+            // Reads every recent session log, so every other check is enough.
+            measureActivity.toggle()
+            if settings.menuBarStyle == .pals, measureActivity {
                 let meter = activityMeter
                 let levels = await Task.detached(priority: .utility) {
                     Dictionary(uniqueKeysWithValues: Provider.allCases.map { ($0, meter.level($0)) })

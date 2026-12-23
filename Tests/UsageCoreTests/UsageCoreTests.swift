@@ -588,6 +588,33 @@ final class PollPolicyTests: XCTestCase {
         XCTAssertEqual(policy.waitBeforeManualRequest(state: state, now: now), 600)
     }
 
+    /// Relaunching for 2.5.1 asked 28 s after the last answer and got a 429.
+    func testLaunchContinuesTheRequestSchedule() {
+        let policy = PollPolicy.claude
+        var state = PollState()
+        XCTAssertEqual(policy.launchDelay(state: state, now: now), 0, "nothing known: ask at once")
+
+        state.lastAttemptAt = now.addingTimeInterval(-28)
+        XCTAssertEqual(policy.launchDelay(state: state, now: now), policy.active - 28)
+        state.lastAttemptAt = now.addingTimeInterval(-3_600)
+        XCTAssertEqual(policy.launchDelay(state: state, now: now), 0, "an old answer never delays")
+
+        state.lastAttemptAt = now.addingTimeInterval(-60)
+        state.retryAfterUntil = now.addingTimeInterval(240)
+        XCTAssertEqual(policy.launchDelay(state: state, now: now), 240, "a refusal still counts after a relaunch")
+    }
+
+    /// Every change of the picture costs CPU, so pals share one clock.
+    func testPalFramesShareOneBeat() {
+        for level in 0...2 {
+            for sleeping in [false, true] {
+                let beats = PalActivity.frameInterval(level: level, sleeping: sleeping) / PalActivity.beat
+                XCTAssertEqual(beats, beats.rounded(), accuracy: 0.0001)
+                XCTAssertGreaterThanOrEqual(beats, 1)
+            }
+        }
+    }
+
     func testRateLimitWaitIsNotDoubled() {
         let policy = PollPolicy.claude
         var state = PollState()
@@ -769,7 +796,8 @@ final class PixelPalsTests: XCTestCase {
             XCTAssertNotEqual(start, PixelPals.pixels(for: pair, scene: scene, progress: 0.39), scene.rawValue)
         }
         XCTAssertNotEqual(PixelPals.pixels(for: pair, scene: .race),
-                          PixelPals.pixels(for: pair, scene: .race, progress: 0.04))
+                          PixelPals.pixels(for: pair, scene: .race, progress: 1.5 * PalActivity.beat / PalScene.race.duration),
+                          "the stride follows the scene clock")
     }
 
     func testSingleWindowKeepsOtherSlotEmpty() {

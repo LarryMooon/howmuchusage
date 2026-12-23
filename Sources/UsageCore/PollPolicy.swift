@@ -107,6 +107,20 @@ public struct PollPolicy: Equatable, Sendable {
     /// Time the server gets to roll a window over before it is asked.
     public static let resetSettle: TimeInterval = 5
 
+    /// Wait before the first request after a launch. A relaunch (an update,
+    /// say) seconds after the last answer used to ask at once, which the
+    /// Claude server often refused; the saved value is still fresh then.
+    public func launchDelay(state: PollState, now: Date) -> TimeInterval {
+        var wait: TimeInterval = 0
+        if let last = state.lastAttemptAt {
+            wait = active - now.timeIntervalSince(last)
+        }
+        if let until = state.retryAfterUntil {
+            wait = max(wait, until.timeIntervalSince(now))
+        }
+        return max(0, wait)
+    }
+
     /// Seconds to wait before an out-of-schedule request is allowed.
     public func waitBeforeManualRequest(state: PollState, now: Date) -> TimeInterval {
         var wait: TimeInterval = 0
