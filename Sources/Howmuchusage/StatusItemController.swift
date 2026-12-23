@@ -678,7 +678,8 @@ final class PalStatusView: NSView {
         let level: UsageLevel
     }
 
-    static let numbersWidth: CGFloat = 24
+    /// Fits "100%" (23.5 pt) plus the 2 pt inset; narrower drops the sign.
+    static let numbersWidth: CGFloat = 26
 
     var numbers: [Provider: [Number]] = [:] {
         didSet { if numbers != oldValue { numberTexts = [:]; needsDisplay = true } }

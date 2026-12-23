@@ -1,5 +1,9 @@
 # Howmuchusage Release Notes
 
+## 2.5.3
+
+- The number next to a pixel pal reads "100%" again; the percent sign was cut off.
+
 ## 2.5.2
 
 - Relaunching (after an update, for example) no longer asks Claude's server again right away, which it often refused. The app shows the saved value and continues its 3 to 5 minute schedule, including a wait the server asked for.
