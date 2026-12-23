@@ -264,6 +264,51 @@ final class ClaudeTokenRenewalTests: XCTestCase {
         XCTAssertEqual(permissions, 0o600)
     }
 
+    func testDoubleUsageIsAskedOncePerLoginAndOnlyDuringTheOffer() async throws {
+        let file = try temporaryDirectory().appendingPathComponent(".credentials.json")
+        func signIn(_ token: String) throws {
+            try Data(#"{"claudeAiOauth":{"accessToken":"\#(token)","expiresAt":4102444800000}}"#.utf8).write(to: file)
+        }
+        try signIn("at-old-account")
+        var asked: [String] = []
+        var status = 200
+        StubURLProtocol.handler = { request in
+            guard request.url == ClaudeUsageClient.profileEndpoint else { return (200, Self.usageBody) }
+            let token = request.value(forHTTPHeaderField: "Authorization") ?? ""
+            asked.append(token)
+            let created = token.hasSuffix("at-new-account") ? "2026-12-22T00:00:00Z" : "2024-10-29T16:30:17.836238Z"
+            return (status, Data(#"{"account":{"created_at":"\#(created)"},"organization":{"organization_type":"claude_max","subscription_status":"active"}}"#.utf8))
+        }
+        let during = Date(timeIntervalSince1970: 1_798_000_000)
+        let end = Date(timeIntervalSince1970: 1_799_020_800)
+        let provider = provider(file: file)
+
+        let before = await provider.doubleUsageEnd(now: Date(timeIntervalSince1970: 1_797_879_599))
+        XCTAssertNil(before)
+        XCTAssertEqual(asked, [], "no request outside the offer")
+
+        status = 500
+        let failed = await provider.doubleUsageEnd(now: during)
+        XCTAssertNil(failed)
+        status = 200
+        for _ in 0..<2 {
+            let value = await provider.doubleUsageEnd(now: during)
+            XCTAssertEqual(value, end)
+        }
+        XCTAssertEqual(asked.count, 2, "one failed try, one answer, then remembered")
+
+        // Another account signs in: its own age decides.
+        try signIn("at-new-account")
+        provider.setKeychainAllowed(false)
+        let other = await provider.doubleUsageEnd(now: during)
+        XCTAssertNil(other)
+        XCTAssertEqual(asked.last, "Bearer at-new-account")
+
+        let after = await provider.doubleUsageEnd(now: end)
+        XCTAssertNil(after)
+        XCTAssertEqual(asked.count, 3)
+    }
+
     func testClaudeCodeRenewalDuringRefreshWins() async throws {
         let file = try expiredLogin(in: try temporaryDirectory())
         let newer = Data(#"{"claudeAiOauth":{"accessToken":"at-claude","refreshToken":"rt-claude","expiresAt":4102444800000}}"#.utf8)

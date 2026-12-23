@@ -819,3 +819,38 @@ final class PixelPalsTests: XCTestCase {
         XCTAssertLessThan(PalActivity.frameInterval(level: 2, sleeping: false), PalActivity.frameInterval(level: 0, sleeping: false))
     }
 }
+
+final class ClaudePromotionTests: XCTestCase {
+    private let during = Date(timeIntervalSince1970: 1_798_000_000)
+
+    private func end(
+        type: String, account: String = "2024-10-29T16:30:17.836238Z",
+        subscription: String = "2026-05-14T12:17:52Z", status: String = "active", now: Date? = nil
+    ) -> Date? {
+        let profile = #"{"account":{"created_at":"\#(account)"},"organization":{"organization_type":"\#(type)","subscription_status":"\#(status)","subscription_created_at":"\#(subscription)"}}"#
+        return ClaudePromotion.doubleUsageEnd(profile: Data(profile.utf8), now: now ?? during)
+    }
+
+    func testAppliesByPlanAndAccountAge() {
+        let expected = ISO8601.parse("2027-01-04T00:00:00Z")
+        for plan in ["claude_pro", "claude_max", "claude_ultra", "claude_team"] {
+            XCTAssertEqual(end(type: plan), expected, plan)
+        }
+        for plan in ["claude_free", "claude_enterprise", "api", ""] {
+            XCTAssertNil(end(type: plan), plan)
+        }
+        // Accounts must predate 21 December 10:00 PT; subscribing later is fine.
+        XCTAssertNotNil(end(type: "claude_max", account: "2026-12-21T17:59:59Z", subscription: "2026-12-22T00:00:00Z"))
+        XCTAssertNil(end(type: "claude_max", account: "2026-12-21T18:00:00Z"))
+        XCTAssertNil(end(type: "claude_team", subscription: "2026-12-22T00:00:00Z"), "the organization's age is unknown")
+        XCTAssertNil(end(type: "claude_max", status: "canceled"))
+    }
+
+    func testOnlyDuringTheOffer() {
+        for (time, applies) in [("2026-12-21T18:59:59Z", false), ("2026-12-21T19:00:00Z", true),
+                                ("2027-01-03T23:59:59Z", true), ("2027-01-04T00:00:00Z", false)] {
+            XCTAssertEqual(end(type: "claude_max", now: ISO8601.parse(time)) != nil, applies, time)
+        }
+        XCTAssertNil(ClaudePromotion.doubleUsageEnd(profile: Data("[]".utf8), now: during))
+    }
+}

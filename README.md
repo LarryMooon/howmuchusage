@@ -50,8 +50,8 @@ version and notarization before quitting a running copy. It keeps macOS
 quarantine protections intact.
 
 Manual download:
-[Howmuchusage-2.5.3-universal-macos.zip](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.5.3-universal-macos.zip)
-([SHA-256](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.5.3-universal-macos.zip.sha256)).
+[Howmuchusage-2.6.0-universal-macos.zip](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.6.0-universal-macos.zip)
+([SHA-256](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.6.0-universal-macos.zip.sha256)).
 Move the app to Applications and open it. If verification fails, keep the
 existing copy and check the release source.
 
@@ -77,8 +77,8 @@ existing copy and check the release source.
 
   ![Eight pixel pal scenes, including the butterfly, blanket and wake-up](docs/images/pixel-pals-scenes.gif)
 
-- The popover has a short usage list (click a service for per-model limits
-  and the source) and a separate settings screen behind ⚙: display
+- The popover has a short usage list, with Claude's per-model limits such as
+  Fable (click a service for the source and details), and a separate settings screen behind ⚙: display
   (Both / Claude / Codex), style, pals, numbers, reduce motion or compact
   size, Launch at Login, accounts and diagnostics. It follows the Mac's
   language (Korean or English).
@@ -179,6 +179,9 @@ Open the menu bar item; each service has a one-click setup.
 
 - Only usage percentages, reset times, plan name and account email are read.
   Prompts, responses and conversation files are never read or stored.
+- During a double usage offer, the plan and the account's age are also read
+  from Anthropic's account profile, once per login, to show a blue `2x` only
+  when the offer applies. Nothing from the profile is saved.
 - Tokens stay in memory and are sent only to the service they belong to.
 - Claude login renewal (only when turned on) sends the refresh token only to
   Anthropic's token endpoint and writes the renewed login only to where
