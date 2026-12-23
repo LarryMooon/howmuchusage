@@ -14,6 +14,8 @@ final class StatusItemController: NSObject {
     private var palTimer: Timer?
     private var palTimerInterval: TimeInterval = 0
     private var screensAsleep = false
+    /// Why nobody can be watching the pals right now; nil while they may be seen.
+    private var unseen: String?
     private let popover = NSPopover()
     private var cancellables = Set<AnyCancellable>()
     private var observers: [NSObjectProtocol] = []
@@ -82,7 +84,7 @@ final class StatusItemController: NSObject {
     private func startFitMonitoring() {
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.checkFit() }
+            Task { @MainActor in self?.checkFit(); self?.checkSeen() }
         })
         // Another app coming forward changes how much menu bar space is left.
         observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
@@ -97,7 +99,7 @@ final class StatusItemController: NSObject {
         })
         // Occlusion notifications are not guaranteed for status items; poll lightly as a backstop.
         let timer = Timer(timeInterval: 3, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.checkFit() }
+            Task { @MainActor in self?.checkFit(); self?.checkSeen() }
         }
         timer.tolerance = 1
         RunLoop.main.add(timer, forMode: .common)
@@ -323,7 +325,7 @@ final class StatusItemController: NSObject {
         }
         pals.still = false
         // Nobody is watching: hold the current frame until the screen is back.
-        guard !screensAsleep else {
+        guard !screensAsleep, unseen == nil else {
             stopPalTimer()
             return
         }
@@ -341,6 +343,31 @@ final class StatusItemController: NSObject {
         RunLoop.main.add(timer, forMode: .common)
         palTimer = timer
         palTimerInterval = interval
+    }
+
+    /// Without keyboard or mouse for this long, nobody is at the Mac. Also
+    /// catches a display dimmed to black, which macOS still reports as on.
+    /// `-HMUIdlePause <seconds>` shortens it for a check.
+    private static let unattendedAfter: TimeInterval = {
+        let override = UserDefaults.standard.double(forKey: "HMUIdlePause")
+        return override > 0 ? override : 600
+    }()
+
+    private func checkSeen() {
+        guard let window = statusItem.button?.window else { return }
+        var reason: String?
+        // A full-screen app hides the menu bar. With more displays a copy may
+        // still be in view, and only this window reports its state.
+        if NSScreen.screens.count == 1, !window.occlusionState.contains(.visible) {
+            reason = "covered"
+        } else if let any = CGEventType(rawValue: ~0),
+                  CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: any) > Self.unattendedAfter {
+            reason = "no input"
+        }
+        guard reason != unseen else { return }
+        unseen = reason
+        log.notice("pals: \(reason.map { "still, " + $0 } ?? "moving", privacy: .public)")
+        render()
     }
 
     private func observeScreenSleep() {
