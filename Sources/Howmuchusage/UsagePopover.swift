@@ -154,8 +154,10 @@ struct ServiceSection: View {
                          doubledUntil: provider == .claude ? doubled : nil)
             }
             ForEach(modelWindows, id: \.self) { window in
-                UsageRow(line: UsageDisplay.line(for: window, freshness: freshness ?? .stale, now: store.now),
-                         name: window.modelName, now: store.now, hasDoubleColumn: doubled != nil)
+                // Thin and long, so it reads as a detail of the weekly limit.
+                CompactUsageRow(window: window, name: window.modelName,
+                                line: UsageDisplay.line(for: window, freshness: freshness ?? .stale, now: store.now),
+                                now: store.now)
             }
 
             if expanded, let snapshot = state.snapshot {
@@ -288,7 +290,6 @@ enum PalImage {
 
 struct UsageRow: View {
     let line: DisplayLine
-    var name: String?
     let now: Date
     /// Keeps the bars of every row aligned while some rows carry "2x".
     var hasDoubleColumn = false
@@ -297,10 +298,8 @@ struct UsageRow: View {
     var body: some View {
         HStack(spacing: 10) {
             HStack(spacing: 3) {
-                Text(name ?? UIText.windowLabel(line.label))
+                Text(UIText.windowLabel(line.label))
                     .font(.system(size: 12))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
                     .frame(width: 34, alignment: .leading)
                 if hasDoubleColumn {
                     Text(doubledUntil == nil ? "" : "2x")
@@ -380,21 +379,26 @@ struct UsageBar: View {
 
 struct CompactUsageRow: View {
     let window: UsageWindow
+    /// A short name in place of the full title leaves more room for the bar.
+    var name: String?
     let line: DisplayLine
     let now: Date
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(window.title)
+            Text(name ?? window.title)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
-                .frame(width: 96, alignment: .leading)
+                .lineLimit(1)
+                .frame(width: name == nil ? 96 : 34, alignment: .leading)
             BatteryBar(remaining: line.remainingPercent ?? 0, level: line.level, height: 3)
             Text(line.percentText)
                 .font(.caption2)
                 .monospacedDigit()
+                .foregroundStyle(name == nil ? .primary : .secondary)
                 .frame(width: 32, alignment: .trailing)
         }
+        .help(line.resetsAt.map { UIText.t("\(UIText.resetTime($0, now: now)) 초기화", "Resets \(UIText.resetTime($0, now: now))") } ?? "")
     }
 }
 
