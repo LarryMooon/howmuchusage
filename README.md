@@ -50,8 +50,8 @@ version and notarization before quitting a running copy. It keeps macOS
 quarantine protections intact.
 
 Manual download:
-[Howmuchusage-2.5.2-universal-macos.zip](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.5.2-universal-macos.zip)
-([SHA-256](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.5.2-universal-macos.zip.sha256)).
+[Howmuchusage-2.5.3-universal-macos.zip](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.5.3-universal-macos.zip)
+([SHA-256](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.5.3-universal-macos.zip.sha256)).
 Move the app to Applications and open it. If verification fails, keep the
 existing copy and check the release source.
 
