@@ -53,7 +53,7 @@ public struct PalPixel: Hashable, Sendable {
 }
 
 /// What a pal shows: remaining quota and how it behaves.
-public struct PalMood: Equatable, Sendable {
+public struct PalMood: Hashable, Sendable {
     /// Remaining percent, 0...100.
     public var session: Int?
     public var weekly: Int?
@@ -65,6 +65,8 @@ public struct PalMood: Equatable, Sendable {
     public var activity: Int
     public var frame: Int
     public var blinking: Bool
+    /// No five-hour limit: one big gauge for the week, and a floating ∞.
+    public var unlimited = false
 
     public init(session: Int?, weekly: Int?, sleeping: Bool = false, waiting: Bool = false,
                 activity: Int = 0, frame: Int = 0, blinking: Bool = false) {
@@ -92,7 +94,8 @@ public struct PalMood: Equatable, Sendable {
         let bottom = rows[1]?.remainingPercent
         let exhausted = snapshot.headlineWindows.contains { $0.usedPercent >= 100 && !$0.isResetPassed(now: now) }
         self.init(session: top, weekly: bottom, sleeping: paused || exhausted,
-                  waiting: !paused && rows.allSatisfy { $0?.remainingPercent == nil }, activity: activity)
+                  waiting: !paused && rows.allSatisfy { $0?.isUnknown ?? true }, activity: activity)
+        unlimited = rows[0]?.isUnlimited == true && !waiting
     }
 
     public var isLow: Bool { !sleeping && !waiting && [session, weekly].compactMap { $0 }.contains { $0 <= 10 } }
@@ -393,6 +396,16 @@ final class PalCanvas {
         }
     }
 
+    /// Seven wide, bobbing, with a glint that runs along it.
+    func infinity(_ x: Int, _ y: Int, _ frame: Int) {
+        let y = y + (frame % 4 < 2 ? 0 : 1)
+        let parts = [(1, 0, 2), (4, 0, 2), (0, 1, 1), (3, 1, 1), (6, 1, 1), (1, 2, 2), (4, 2, 2)]
+        for (dx, dy, w) in parts { px(x + dx - 1, y + dy, w + 2, 1, .ink); px(x + dx, y + dy - 1, w, 3, .ink) }
+        for (dx, dy, w) in parts { px(x + dx, y + dy, w, 1, .gold) }
+        let lit = [(1, 0), (3, 1), (5, 2), (6, 1), (5, 0), (3, 1), (1, 2), (0, 1)][frame % 8]
+        px(x + lit.0, y + lit.1, 1, 1, .white)
+    }
+
     func eyes(_ mood: PalMood, _ a: Int, _ b: Int, _ y: Int) {
         if mood.sleeping || mood.blinking {
             px(a - 1, y + 1, 2, 1, .ink); px(b, y + 1, 2, 1, .ink)
@@ -449,8 +462,13 @@ final class PalCanvas {
                 return PixelPals.jsRound(sin(Double(t.frame) * .pi / 2 + Double(i) * 0.5 + phase) * (t.activity == 2 ? 1.4 : 0.8))
             }
         }
-        gauge(20, 5, length: 17, height: 3, remaining: t.session, direction: -1, wave: wave(0))
-        gauge(20, 10, length: 17, height: 3, remaining: t.weekly, direction: -1, wave: wave(1.6))
+        if t.unlimited {
+            gauge(20, 6, length: 17, height: 6, remaining: t.weekly, direction: -1, wave: wave(0.8))
+            infinity(6, 0, t.frame)
+        } else {
+            gauge(20, 5, length: 17, height: 3, remaining: t.session, direction: -1, wave: wave(0))
+            gauge(20, 10, length: 17, height: 3, remaining: t.weekly, direction: -1, wave: wave(1.6))
+        }
         box(19, 7 - t.inhale, 9, 8 + t.inhale, .main); px(21, 12, 5, 2, .cream)
         legs(t, [20, 23, 28, 31], 15)
         box(26, 4, 11, 10, .main)
@@ -467,8 +485,13 @@ final class PalCanvas {
     /// The long body carries two stripes as gauges; the tail tip flicks while walking.
     private func cat(_ t: PalMood) {
         box(9, 6 - t.inhale, 26, 9 + t.inhale, .main)
-        gauge(11, 8, length: 21, height: 2, remaining: t.session, direction: 1)
-        gauge(11, 11, length: 21, height: 2, remaining: t.weekly, direction: 1)
+        if t.unlimited {
+            gauge(11, 8, length: 21, height: 5, remaining: t.weekly, direction: 1)
+            infinity(17, 1, t.frame)
+        } else {
+            gauge(11, 8, length: 21, height: 2, remaining: t.session, direction: 1)
+            gauge(11, 11, length: 21, height: 2, remaining: t.weekly, direction: 1)
+        }
         let tip = t.moving ? t.frame % 2 : 0
         box(33, 3, 3, 6, .main); box(34 + tip, 1, 3, 4, .main)
         legs(t, [11, 15, 27, 31], 15)
@@ -513,8 +536,12 @@ final class PalCanvas {
                 if k == 2 { px(tx - 2, ty + 1, 1, 1, .light) }
             }
         }
-        stream(2, 21, t.session, 1.6, 0)
-        stream(6, 14, t.weekly, 1, 0)
+        if t.unlimited {
+            gauge(11, 3, length: 20, height: 4, remaining: t.weekly, direction: 1, wave: arc(1.6, 0))
+        } else {
+            stream(2, 21, t.session, 1.6, 0)
+            stream(6, 14, t.weekly, 1, 0)
+        }
         blob([(10, 27, 30), (11, 27, 31), (12, 27, 31), (13, 26, 30)], .main)
         blob([(6 + fy, 30, 31), (6 + fy, 35, 36), (7 + fy, 30, 32), (7 + fy, 34, 36), (8 + fy, 31, 35), (9 + fy, 32, 34)], .main)
         blob([(8, 5, 17), (9, 3, 21), (10, 2, 24), (11, 1, 27), (12, 1, 27), (13, 1, 27), (14, 1, 27),
@@ -522,6 +549,7 @@ final class PalCanvas {
         px(4, 15 - t.inhale, 19, 1 + t.inhale, .cream); px(6, 16, 15, 1, .cream)
         eyes(t, 6, 6, 10)
         px(7, 13, 1, 1, .rose); px(2, 13, 3, 1, .ink); px(9, 8, 2, 1, .ink)
+        if t.unlimited { infinity(1, 2, t.frame) }
         if t.isLow { sweat(1, 7) }
         if t.sleeping { sleepZ(4, 3, t.frame) }
         if t.waiting { question(17, 3) }
@@ -554,6 +582,7 @@ final class PalCanvas {
                 let fraction = (atan2(dx, -dy) + 2 * .pi).truncatingRemainder(dividingBy: 2 * .pi) / (2 * .pi)
                 var ink: PalInk?
                 if d <= 8.3 && d > 7.3 { ink = .outline }
+                else if t.unlimited && d <= 7.3 { ink = part(t.weekly, fraction, 0.05) }
                 else if d > 4.6 && d <= 7.3 { ink = part(t.session, fraction, 0.05) }
                 else if d > 3.7 && d <= 4.6 { ink = .outline }
                 else if d <= 3.7 { ink = part(t.weekly, fraction, 0.09) }
@@ -563,6 +592,7 @@ final class PalCanvas {
         }
         px(19, 7 + bob, 2, 2, .outline)
         if t.moving && t.activity == 2 && t.odd { px(34, 17, 2, 1, .dust) }
+        if t.unlimited { infinity(30, 6, t.frame) }
         if t.isLow { sweat(9, 8) }
         if t.sleeping { sleepZ(10, 4, t.frame) }
         if t.waiting { question(9, 3) }

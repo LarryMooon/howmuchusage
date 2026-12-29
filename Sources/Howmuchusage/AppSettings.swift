@@ -3,7 +3,7 @@ import UsageCore
 
 enum AppInfo {
     static var version: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.6.0-dev"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.7.0-dev"
     }
 }
 
@@ -55,6 +55,9 @@ enum MenuBarStyle: String, CaseIterable, Identifiable {
     case bars
     /// Pixel characters whose bodies are the gauges.
     case pals
+    /// Smooth running animals, filled or drawn as one line.
+    case silhouette
+    case line
 
     var id: String { rawValue }
 
@@ -62,8 +65,21 @@ enum MenuBarStyle: String, CaseIterable, Identifiable {
         switch self {
         case .bars: return "Bars"
         case .pals: return "Pixel pals"
+        case .silhouette: return "Silhouette"
+        case .line: return "Line art"
         }
     }
+
+    var runnerLook: RunnerLook? {
+        switch self {
+        case .silhouette: return .silhouette
+        case .line: return .line
+        case .bars, .pals: return nil
+        }
+    }
+
+    /// Every style but the bars has characters that move and rest.
+    var hasCharacters: Bool { self != .bars }
 }
 
 @MainActor
@@ -74,6 +90,9 @@ final class AppSettings: ObservableObject {
         static let menuBarStyle = "menuBarStyle"
         static let claudePal = "claudePal"
         static let codexPal = "codexPal"
+        static let claudeRunner = "claudeRunner"
+        static let codexRunner = "codexRunner"
+        static let seenNews = "seenNews"
         static let reduceMotion = "reduceMotion"
         static let palNumbers = "palNumbers"
         static let autoUpdate = "autoUpdate"
@@ -105,6 +124,18 @@ final class AppSettings: ObservableObject {
 
     @Published var codexPal: PalKind {
         didSet { defaults.set(codexPal.rawValue, forKey: Key.codexPal) }
+    }
+
+    @Published var claudeRunner: RunnerKind {
+        didSet { defaults.set(claudeRunner.rawValue, forKey: Key.claudeRunner) }
+    }
+
+    @Published var codexRunner: RunnerKind {
+        didSet { defaults.set(codexRunner.rawValue, forKey: Key.codexRunner) }
+    }
+
+    func runner(for provider: Provider) -> RunnerKind {
+        provider == .claude ? claudeRunner : codexRunner
     }
 
     /// Hold the pals still even when the system allows motion.
@@ -147,6 +178,8 @@ final class AppSettings: ObservableObject {
         menuBarStyle = MenuBarStyle(rawValue: defaults.string(forKey: Key.menuBarStyle) ?? "") ?? .bars
         claudePal = PalKind(rawValue: defaults.string(forKey: Key.claudePal) ?? "") ?? .fox
         codexPal = PalKind(rawValue: defaults.string(forKey: Key.codexPal) ?? "") ?? .cat
+        claudeRunner = RunnerKind(rawValue: defaults.string(forKey: Key.claudeRunner) ?? "") ?? .cat
+        codexRunner = RunnerKind(rawValue: defaults.string(forKey: Key.codexRunner) ?? "") ?? .puppy
         reduceMotion = defaults.bool(forKey: Key.reduceMotion)
         palNumbers = defaults.bool(forKey: Key.palNumbers)
         autoUpdate = defaults.object(forKey: Key.autoUpdate) as? Bool ?? true
@@ -161,4 +194,14 @@ final class AppSettings: ObservableObject {
         defaults.set(true, forKey: Key.hasLaunchedBefore)
         return true
     }
+
+    /// Counts releases with something worth announcing. 1: the new styles.
+    static let news = 1
+
+    /// `-HMUShowNews YES` shows it again, for a check.
+    var hasUnseenNews: Bool {
+        defaults.integer(forKey: Key.seenNews) < Self.news || defaults.bool(forKey: "HMUShowNews")
+    }
+
+    func markNewsSeen() { defaults.set(Self.news, forKey: Key.seenNews) }
 }

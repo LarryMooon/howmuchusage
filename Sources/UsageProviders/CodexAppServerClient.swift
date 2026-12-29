@@ -45,9 +45,14 @@ public final class CodexAppServerClient: @unchecked Sendable {
     private var notificationHandler: NotificationHandler?
     private var terminationHandler: TerminationHandler?
 
+    /// Plugins are off: reading usage does not need them, and with them on
+    /// every start clones the installed plugins' repositories. Stopping before
+    /// that ends leaves an empty `git-*` folder in `~/.codex/.tmp` each time.
+    public static let defaultArguments = ["app-server", "-c", "features.plugins=false"]
+
     public init(
         executableURL: URL,
-        arguments: [String] = ["app-server"],
+        arguments: [String] = CodexAppServerClient.defaultArguments,
         environment: [String: String]? = nil,
         requestTimeout: TimeInterval = 20
     ) {

@@ -46,7 +46,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // A menu-bar-only app has no window; open the popover once so a new
         // user can find it and connect accounts.
         if settings.consumeFirstLaunch() {
+            // Everything is new to a new user.
+            settings.markNewsSeen()
             statusController?.showPopoverSoon()
+        } else {
+            statusController?.announceNewsSoon()
         }
     }
 

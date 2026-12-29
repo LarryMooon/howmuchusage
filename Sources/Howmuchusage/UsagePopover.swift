@@ -151,7 +151,7 @@ struct ServiceSection: View {
                 // Headline lines are the five-hour and weekly limits, the two
                 // the Claude app marks; it leaves per-model limits unmarked.
                 UsageRow(line: lines[index], now: store.now, hasDoubleColumn: doubled != nil,
-                         doubledUntil: provider == .claude ? doubled : nil)
+                         doubledUntil: provider == .claude && !lines[index].isUnlimited ? doubled : nil)
             }
             ForEach(modelWindows, id: \.self) { window in
                 // Thin and long, so it reads as a detail of the weekly limit.
@@ -199,7 +199,7 @@ struct ServiceSection: View {
     private func statusText(state: ProviderState, lines: [DisplayLine]) -> String {
         if state.isRefreshing { return UIText.t("확인 중…", "Checking…") }
         if lines.contains(where: \.isPaused) { return UIText.t("주간 한도 소진", "Weekly limit used up") }
-        if state.snapshot == nil || (!lines.isEmpty && lines.allSatisfy { $0.remainingPercent == nil }) {
+        if state.snapshot == nil || (!lines.isEmpty && lines.allSatisfy(\.isUnknown)) {
             return state.needsSetup ? "" : UIText.t("새 값 대기 중", "Waiting for a fresh value")
         }
         return state.snapshot?.planName ?? ""
@@ -218,7 +218,19 @@ struct PalIcon: View {
     var body: some View {
         let (mood, stale) = store.palMood(for: provider)
         let dark = colorScheme == .dark
+        let look = settings.menuBarStyle.runnerLook
         Menu {
+            if let look {
+                Picker(UIText.t("친구 바꾸기", "Change pal"), selection: provider == .claude ? $settings.claudeRunner : $settings.codexRunner) {
+                    ForEach(RunnerKind.allCases) { kind in
+                        Label { Text(UIText.title(kind)) } icon: {
+                            Image(nsImage: RunnerImage.make(kind, look: look, provider: provider, mood: mood, stale: stale, dark: dark))
+                        }
+                        .tag(kind)
+                    }
+                }
+                .pickerStyle(.inline)
+            } else {
             Picker(UIText.t("친구 바꾸기", "Change pal"), selection: selection) {
                 ForEach(PalKind.allCases) { kind in
                     Label {
@@ -230,8 +242,13 @@ struct PalIcon: View {
                 }
             }
             .pickerStyle(.inline)
+            }
         } label: {
-            Image(nsImage: PalImage.make(settings.pal(for: provider), provider: provider, mood: mood, stale: stale, dark: dark))
+            if let look {
+                Image(nsImage: RunnerImage.make(settings.runner(for: provider), look: look, provider: provider, mood: mood, stale: stale, dark: dark))
+            } else {
+                Image(nsImage: PalImage.make(settings.pal(for: provider), provider: provider, mood: mood, stale: stale, dark: dark))
+            }
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
@@ -260,12 +277,36 @@ struct PalIcon: View {
         }
         .animation(.easeOut(duration: 0.12), value: hovering)
         .help(UIText.t("눌러서 친구 바꾸기", "Click to change the pal"))
-        .accessibilityLabel(UIText.t("\(provider.displayName) 친구: \(UIText.title(settings.pal(for: provider)))",
-                                     "\(provider.displayName) pal: \(UIText.title(settings.pal(for: provider)))"))
+        .accessibilityLabel(UIText.t("\(provider.displayName) 친구: \(name)", "\(provider.displayName) pal: \(name)"))
+    }
+
+    private var name: String {
+        settings.menuBarStyle.runnerLook == nil ? UIText.title(settings.pal(for: provider)) : UIText.title(settings.runner(for: provider))
     }
 
     private var selection: Binding<PalKind> {
         provider == .claude ? $settings.claudePal : $settings.codexPal
+    }
+}
+
+/// A runner sitting still, as an image.
+enum RunnerImage {
+    static func make(_ kind: RunnerKind, look: RunnerLook, provider: Provider, mood: PalMood, stale: Bool, dark: Bool) -> NSImage {
+        var picture = RunnerPicture(look: look)
+        picture.figures = [.init(provider: provider, kind: kind, mood: mood, pose: RunnerPose(move: mood.sleeping ? .sleep : .sit, step: 1), stale: stale)]
+        return make(picture, dark: dark)
+    }
+
+    /// `scale` enlarges it for a preview.
+    static func make(_ picture: RunnerPicture, dark: Bool, scale: CGFloat = 1) -> NSImage {
+        let size = NSSize(width: picture.width * scale, height: (Runners.height + 3) * scale)
+        return NSImage(size: size, flipped: true) { _ in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            context.scaleBy(x: scale, y: scale)
+            context.translateBy(x: 0, y: 2.5)
+            picture.draw(in: context, darkBar: dark)
+            return true
+        }
     }
 }
 
@@ -308,7 +349,7 @@ struct UsageRow: View {
                         .frame(width: 14, alignment: .leading)
                 }
             }
-            UsageBar(remaining: line.isPaused ? 0 : line.remainingPercent ?? 0, level: line.level)
+            UsageBar(remaining: line.isPaused ? 0 : line.remainingPercent ?? 0, color: barColor)
             Text(percentText)
                 .font(.system(size: 13, weight: .bold))
                 .monospacedDigit()
@@ -326,17 +367,22 @@ struct UsageRow: View {
     }
 
     private var percentText: String {
-        if line.isPaused { return "Paused" }
+        if line.isPaused || line.isUnlimited { return line.percentText }
         guard let remaining = line.remainingPercent else { return "—" }
         return (line.isApproximate ? "~" : "") + "\(remaining)%"
     }
 
     private var percentColor: Color {
-        line.isPaused ? .red : UsageColors.swiftUI(line.level)
+        line.isPaused ? .red : barColor
+    }
+
+    private var barColor: Color {
+        line.isUnlimited && line.level != .stale ? Color(nsColor: UsageColors.gold) : UsageColors.swiftUI(line.level)
     }
 
     private var resetText: String {
         if line.isPaused { return "" }
+        if line.isUnlimited { return UIText.t("한도 없음", "No limit") }
         if line.isResetPassed && line.remainingPercent == nil { return UIText.t("확인 중", "confirming") }
         return line.resetsAt.map { UIText.resetTime($0, now: now) } ?? ""
     }
@@ -349,6 +395,9 @@ struct UsageRow: View {
     }
 
     private var resetHelp: String {
+        if line.isUnlimited {
+            return UIText.t("이 요금제는 5시간 한도가 없고 주간 한도만 있어요", "This plan has no five-hour limit, only a weekly one")
+        }
         if line.isPaused {
             return UIText.t("주간 한도를 다 써서 세션도 쉬는 중", "Weekly limit used up, so the session is paused") + (line.resetsAt.map { UIText.t(" · \(UIText.resetTime($0, now: now)) 초기화", " · resets \(UIText.resetTime($0, now: now))") } ?? "")
         }
@@ -362,14 +411,14 @@ struct UsageRow: View {
 
 struct UsageBar: View {
     let remaining: Int
-    let level: UsageLevel
+    let color: Color
 
     var body: some View {
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.secondary.opacity(0.18))
                 Capsule()
-                    .fill(UsageColors.swiftUI(level))
+                    .fill(color)
                     .frame(width: remaining > 0 ? max(6, proxy.size.width * CGFloat(min(100, remaining)) / 100) : 0)
             }
         }
@@ -599,15 +648,19 @@ struct SettingsScreen: View {
             }
             SettingRow(UIText.t("메뉴바 모양", "Style")) {
                 Picker("", selection: $settings.menuBarStyle) {
-                    ForEach(MenuBarStyle.allCases) { Text($0 == .pals ? UIText.t("픽셀 친구", "Pixel pals") : UIText.t("막대", "Bars")).tag($0) }
+                    ForEach(MenuBarStyle.allCases) { Text(UIText.title($0)).tag($0) }
                 }
                 .labelsHidden()
-                .pickerStyle(.segmented)
                 .fixedSize()
             }
-            if settings.menuBarStyle == .pals {
-                SettingRow(UIText.t("Claude 친구", "Claude pal")) { palPicker($settings.claudePal) }
-                SettingRow(UIText.t("Codex 친구", "Codex pal")) { palPicker($settings.codexPal) }
+            if settings.menuBarStyle.hasCharacters {
+                if settings.menuBarStyle.runnerLook != nil {
+                    SettingRow(UIText.t("Claude 친구", "Claude pal")) { runnerPicker($settings.claudeRunner) }
+                    SettingRow(UIText.t("Codex 친구", "Codex pal")) { runnerPicker($settings.codexRunner) }
+                } else {
+                    SettingRow(UIText.t("Claude 친구", "Claude pal")) { palPicker($settings.claudePal) }
+                    SettingRow(UIText.t("Codex 친구", "Codex pal")) { palPicker($settings.codexPal) }
+                }
                 SettingRow(UIText.t("숫자 표시", "Show numbers")) {
                     Toggle("", isOn: $settings.palNumbers).labelsHidden().toggleStyle(.switch).controlSize(.small)
                         .help(UIText.t("Claude는 왼쪽, Codex는 오른쪽에 남은 %를 표시해요.", "Shows the percent left: Claude's on the left, Codex's on the right."))
@@ -699,6 +752,14 @@ struct SettingsScreen: View {
             launchAtLogin = SMAppService.mainApp.status == .enabled
             bridgeInstalled = store.bridge.isInstalled
         }
+    }
+
+    private func runnerPicker(_ selection: Binding<RunnerKind>) -> some View {
+        Picker("", selection: selection) {
+            ForEach(RunnerKind.allCases) { Text(UIText.title($0)).tag($0) }
+        }
+        .labelsHidden()
+        .fixedSize()
     }
 
     private func palPicker(_ selection: Binding<PalKind>) -> some View {
@@ -819,6 +880,9 @@ struct SettingRow<Control: View>: View {
 // MARK: - Shared
 
 enum UsageColors {
+    /// The bar of a limit the plan does not have.
+    static let gold = NSColor(srgbRed: 0.91, green: 0.67, blue: 0.13, alpha: 1)
+
     static func swiftUI(_ level: UsageLevel) -> Color {
         switch level {
         case .good: return .green
@@ -913,6 +977,24 @@ enum UIText {
         case .both: return t("둘 다", "Both")
         case .claude: return "Claude"
         case .codex: return "Codex"
+        }
+    }
+
+    static func title(_ style: MenuBarStyle) -> String {
+        switch style {
+        case .bars: return t("막대", "Bars")
+        case .pals: return t("픽셀 친구", "Pixel pals")
+        case .silhouette: return t("실루엣", "Silhouette")
+        case .line: return t("한 줄 그림", "Line art")
+        }
+    }
+
+    static func title(_ kind: RunnerKind) -> String {
+        switch kind {
+        case .cat: return t("고양이", "Cat")
+        case .puppy: return t("강아지", "Puppy")
+        case .bunny: return t("토끼", "Bunny")
+        case .fox: return t("여우", "Fox")
         }
     }
 

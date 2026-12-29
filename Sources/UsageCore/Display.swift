@@ -61,9 +61,15 @@ public struct DisplayLine: Equatable, Sendable {
     public let level: UsageLevel
     public let resetsAt: Date?
     public var isPaused = false
+    /// The plan has no such limit: drawn full, as "MAX" instead of a percentage.
+    public var isUnlimited = false
+
+    /// True when the row holds no current number.
+    public var isUnknown: Bool { isUnlimited || remainingPercent == nil }
 
     public var detailText: String {
         if isPaused { return "Paused" }
+        if isUnlimited { return "no limit" }
         return remainingPercent.map { "\($0)% left" } ?? "unknown"
     }
 
@@ -72,7 +78,7 @@ public struct DisplayLine: Equatable, Sendable {
     }
 
     public var percentText: String {
-        isPaused ? "Paused" : remainingPercent.map { "\($0)%" } ?? "--"
+        isPaused ? "Paused" : isUnlimited ? "MAX" : remainingPercent.map { "\($0)%" } ?? "--"
     }
 }
 
@@ -131,7 +137,12 @@ public enum UsageDisplay {
             let week = line(for: weekly, freshness: waiting ? .stale : freshness, now: now)
             return [session, week]
         }
-        return snapshot.headlineWindows.map { line(for: $0, freshness: freshness, now: now) }
+        let lines = snapshot.headlineWindows.map { line(for: $0, freshness: freshness, now: now) }
+        guard snapshot.hasNoSessionLimit else { return lines }
+        return [DisplayLine(
+            label: "5h", remainingPercent: 100, isApproximate: false, isResetPassed: false,
+            level: freshness == .stale ? .stale : .good, resetsAt: nil, isUnlimited: true
+        )] + lines
     }
 }
 

@@ -708,7 +708,26 @@ final class PixelPalsTests: XCTestCase {
         PalMood(session: 0, weekly: 0, waiting: true),
         PalMood(session: 100, weekly: 100, activity: 2, frame: 3),
         PalMood(session: 64, weekly: 87, activity: 1, frame: 1, blinking: true),
+        PixelPalsTests.unlimited,
     ]
+
+    private static var unlimited: PalMood {
+        var mood = PalMood(session: 100, weekly: 42, activity: 2, frame: 3)
+        mood.unlimited = true
+        return mood
+    }
+
+    func testNoSessionLimitShowsOneGaugeAndInfinity() {
+        for kind in PalKind.allCases {
+            let gold = { (mood: PalMood) in PixelPals.pixels(kind, mood: mood).filter { $0.ink == .gold }.count }
+            XCTAssertEqual(gold(PalMood(session: 100, weekly: 42)), 0, "\(kind)")
+            XCTAssertEqual(gold(Self.unlimited), 7, "\(kind) floats one ∞")
+            // The five-hour value no longer shows anywhere.
+            var other = Self.unlimited
+            other.session = 60
+            XCTAssertEqual(PixelPals.pixels(kind, mood: other), PixelPals.pixels(kind, mood: Self.unlimited), "\(kind)")
+        }
+    }
 
     func testEverySkinStaysInsideItsGridInEveryState() {
         for kind in PalKind.allCases {
@@ -800,11 +819,13 @@ final class PixelPalsTests: XCTestCase {
                           "the stride follows the scene clock")
     }
 
+    /// From a passive source: an account query with the week alone means the
+    /// plan has no five-hour limit (see NoSessionLimitTests).
     func testSingleWindowKeepsOtherSlotEmpty() {
         let now = Date()
         for kind in [WindowKind.session, .weekly, .other("30d")] {
             let window = UsageWindow(kind: kind, usedPercent: 37, resetsAt: nil, durationMinutes: kind == .other("30d") ? 43_200 : nil)
-            let snapshot = UsageSnapshot(provider: .codex, windows: [window], source: .codexAppServer, observedAt: now)
+            let snapshot = UsageSnapshot(provider: .codex, windows: [window], source: .codexSessionLog, observedAt: now)
             let mood = PalMood(snapshot: snapshot, freshness: .live, now: now, activity: 1)
             XCTAssertEqual(mood.session, kind == .weekly ? nil : 63)
             XCTAssertEqual(mood.weekly, kind == .weekly ? 63 : nil)
@@ -852,5 +873,171 @@ final class ClaudePromotionTests: XCTestCase {
             XCTAssertEqual(end(type: "claude_max", now: ISO8601.parse(time)) != nil, applies, time)
         }
         XCTAssertNil(ClaudePromotion.doubleUsageEnd(profile: Data("[]".utf8), now: during))
+    }
+}
+
+final class NoSessionLimitTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_798_570_000)
+
+    private func claude(_ limits: String) throws -> UsageSnapshot {
+        try ClaudeOAuthUsageParser.snapshot(from: Data(#"{"five_hour":null,"limits":[\#(limits)]}"#.utf8), planName: "Max", observedAt: now)
+    }
+
+    private let week = #"{"kind":"weekly_all","percent":28,"resets_at":"2026-12-31T14:00:00+00:00"}"#
+    private let fiveHours = #"{"kind":"session","percent":10,"resets_at":"2026-12-29T22:00:00+00:00"}"#
+
+    func testWeeklyOnlyAccountShowsMax() throws {
+        let snapshot = try claude(week)
+        XCTAssertTrue(snapshot.hasNoSessionLimit)
+        let lines = UsageDisplay.headlineLines(for: snapshot, freshness: .live, now: now)
+        XCTAssertEqual(lines.map(\.label), ["5h", "1w"])
+        XCTAssertEqual(lines.map(\.percentText), ["MAX", "72%"])
+        XCTAssertEqual(lines.first?.detailText, "no limit")
+
+        let mood = PalMood(snapshot: snapshot, freshness: .live, now: now, activity: 0)
+        XCTAssertTrue(mood.unlimited)
+        XCTAssertFalse(mood.waiting)
+        XCTAssertEqual(mood.weekly, 72)
+        // Saved and restored across a relaunch.
+        let restored = try JSONDecoder().decode(UsageSnapshot.self, from: JSONEncoder().encode(snapshot))
+        XCTAssertTrue(restored.hasNoSessionLimit)
+    }
+
+    func testAnAccountWithBothLimitsIsUnchanged() throws {
+        let snapshot = try claude(fiveHours + "," + week)
+        XCTAssertFalse(snapshot.hasNoSessionLimit)
+        XCTAssertEqual(UsageDisplay.headlineLines(for: snapshot, freshness: .live, now: now).map(\.percentText), ["90%", "72%"])
+    }
+
+    func testCodexFollowsTheSameRule() throws {
+        func codex(_ json: String) throws -> UsageSnapshot {
+            CodexUsageMapper.snapshot(from: try JSONDecoder().decode(CodexRateLimitSnapshotDTO.self, from: Data(json.utf8)), account: nil, observedAt: now)
+        }
+        let pro = try codex(#"{"planType":"pro","primary":{"usedPercent":16,"windowDurationMins":10080,"resetsAt":1799145905}}"#)
+        XCTAssertEqual(UsageDisplay.headlineLines(for: pro, freshness: .live, now: now).map(\.percentText), ["MAX", "84%"])
+        let free = try codex(#"{"planType":"free","primary":{"usedPercent":16,"windowDurationMins":43200,"resetsAt":1799145905}}"#)
+        XCTAssertFalse(free.hasNoSessionLimit, "a single 30-day window is not the same thing")
+        XCTAssertEqual(UsageDisplay.headlineLines(for: free, freshness: .live, now: now).count, 1)
+    }
+
+    func testOnlyAnAccountQueryCanTell() throws {
+        func statusline(_ windows: [UsageWindow]) -> UsageSnapshot {
+            UsageSnapshot(provider: .claude, windows: windows, source: .claudeStatusline, observedAt: now.addingTimeInterval(60))
+        }
+        let resets = ISO8601.parse("2026-12-31T14:00:00Z")
+        let weekly = UsageWindow(kind: .weekly, usedPercent: 29, resetsAt: resets, durationMinutes: 10_080)
+        // Claude Code's statusline sometimes carries the week alone.
+        XCTAssertFalse(statusline([weekly]).hasNoSessionLimit)
+        let both = UsageSnapshot.merged(previous: try claude(fiveHours + "," + week), incoming: statusline([weekly]))
+        XCTAssertFalse(both.hasNoSessionLimit)
+        XCTAssertEqual(both.session?.usedPercent, 10)
+        // Known from the account, it survives a newer statusline value.
+        let kept = UsageSnapshot.merged(previous: try claude(week), incoming: statusline([weekly]))
+        XCTAssertEqual(kept.source, .claudeStatusline)
+        XCTAssertTrue(kept.hasNoSessionLimit)
+        // Back on a plan with a five-hour limit.
+        var later = try claude(fiveHours + "," + week)
+        later.observedAt = now.addingTimeInterval(120)
+        XCTAssertFalse(UsageSnapshot.merged(previous: kept, incoming: later).hasNoSessionLimit)
+    }
+
+    func testUsedUpWeekStillPauses() throws {
+        let snapshot = try claude(week.replacingOccurrences(of: "28", with: "100"))
+        XCTAssertTrue(UsageDisplay.headlineLines(for: snapshot, freshness: .live, now: now)[0].isPaused)
+        let mood = PalMood(snapshot: snapshot, freshness: .live, now: now, activity: 0)
+        XCTAssertTrue(mood.sleeping)
+        XCTAssertFalse(mood.unlimited)
+    }
+}
+
+final class RunnerTests: XCTestCase {
+    private let moves: [RunnerPose.Move] = [.sit, .loaf, .sleep, .walk, .run, .stretch]
+    private var utc: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        return calendar
+    }
+
+    func testEveryAnimalStaysInsideItsBoxInEveryPose() {
+        for kind in RunnerKind.allCases {
+            for move in moves {
+                for step in 0..<RunnerPose.steps(move) {
+                    let parts = Runners.parts(kind, RunnerPose(move: move, step: step), earTwitch: true)
+                    let box = (parts.near + parts.far).reduce(CGRect.null) { $0.union($1.boundingBoxOfPath) }
+                    XCTAssertGreaterThanOrEqual(box.minX, 0, "\(kind) \(move) \(step)")
+                    XCTAssertLessThanOrEqual(box.maxX, Runners.width, "\(kind) \(move) \(step)")
+                    XCTAssertGreaterThanOrEqual(box.minY, -1, "\(kind) \(move) \(step)")
+                    XCTAssertLessThanOrEqual(box.maxY, 20.6, "\(kind) \(move) \(step) stands on the ground")
+                }
+            }
+        }
+    }
+
+    /// What makes it read as a cat: the back arches and the hind feet land
+    /// ahead of the front ones (Muybridge, plate 720).
+    func testGallopStretchesAndGathers() throws {
+        let poses = (0..<8).map { Runners.skeleton(RunnerPose(move: .run, step: $0)) }
+        let reach = try poses.map { try XCTUnwrap($0.front[0]).x - XCTUnwrap($0.hind[0]).x }
+        XCTAssertGreaterThan(reach[0], 20, "stretched")
+        XCTAssertLessThan(try XCTUnwrap(reach.min()), 0, "hind feet pass the front ones")
+        XCTAssertGreaterThan(poses[3].arch, poses[0].arch + 2)
+        XCTAssertTrue(poses.contains { pose in (pose.front + pose.hind).compactMap { $0 }.allSatisfy { $0.y < Runners.ground } }, "all feet leave the ground")
+    }
+
+    private func actors(_ a: PalMood, _ b: PalMood) -> [RunnerStage.Actor] {
+        [.init(provider: .claude, kind: .cat, mood: a, stale: false), .init(provider: .codex, kind: .puppy, mood: b, stale: false)]
+    }
+
+    func testPicturesChangeOnlyOnTheClock() {
+        let start = Date(timeIntervalSinceReferenceDate: 820_000_000.02)
+        var stage = RunnerStage(now: start) { $0.upperBound }
+        stage.update(actors(PalMood(session: 50, weekly: 50, activity: 2), PalMood(session: 50, weekly: 50)), now: start)
+        XCTAssertEqual(stage.picture(at: start), stage.picture(at: start.addingTimeInterval(0.05)))
+        XCTAssertNotEqual(stage.picture(at: start), stage.picture(at: start.addingTimeInterval(0.1)))
+        XCTAssertEqual(stage.tickInterval, 0.1, accuracy: 0.001)
+        XCTAssertEqual(stage.picture(at: start).figures.map(\.pose.move), [.run, stage.picture(at: start).figures[1].pose.move])
+
+        stage.still = true
+        XCTAssertEqual(stage.picture(at: start), stage.picture(at: start.addingTimeInterval(7)))
+    }
+
+    func testScenesFollowWhatHappens() {
+        let now = Date(timeIntervalSinceReferenceDate: 820_000_000)
+        func scene(_ before: PalMood, _ after: PalMood) -> RunnerScene? {
+            var stage = RunnerStage(now: now) { $0.upperBound }
+            stage.update(actors(before, PalMood(session: 50, weekly: 50)), now: now)
+            stage.update(actors(after, PalMood(session: 50, weekly: 50)), now: now)
+            return stage.scene?.kind
+        }
+        XCTAssertEqual(scene(PalMood(session: 12, weekly: 50), PalMood(session: 100, weekly: 50)), .refill)
+        XCTAssertNil(scene(PalMood(session: 95, weekly: 50), PalMood(session: 100, weekly: 50)))
+        XCTAssertEqual(scene(PalMood(session: 0, weekly: 50, sleeping: true), PalMood(session: 100, weekly: 50)), .refill, "used up, then full again")
+        XCTAssertEqual(scene(PalMood(session: 0, weekly: 0, sleeping: true), PalMood(session: 60, weekly: 50)), .wake)
+        XCTAssertEqual(scene(PalMood(session: 50, weekly: 50, activity: 2), PalMood(session: 50, weekly: 50)), .stretch)
+
+        var stage = RunnerStage(now: now) { $0.upperBound }
+        stage.update(actors(PalMood(session: 0, weekly: 0, sleeping: true), PalMood(session: 50, weekly: 50)), now: now)
+        stage.play(.pet, actor: 0, now: now)
+        XCTAssertNil(stage.scene, "sleeping animals are left alone")
+        stage.play(.pet, actor: 1, now: now)
+        XCTAssertEqual(stage.scene?.kind, .pet)
+        stage.advance(to: now.addingTimeInterval(RunnerScene.pet.duration), calendar: utc)
+        XCTAssertNil(stage.scene)
+    }
+
+    func testDaysAndHours() throws {
+        func date(_ text: String) throws -> Date { try XCTUnwrap(ISO8601.parse(text)) }
+        XCTAssertEqual(RunnerCostume.current(at: try date("2026-12-25T12:00:00Z"), calendar: utc), .santa)
+        XCTAssertEqual(RunnerCostume.current(at: try date("2026-12-27T12:00:00Z"), calendar: utc), .none)
+        XCTAssertEqual(RunnerCostume.current(at: try date("2026-12-30T03:00:00Z"), calendar: utc), .nightcap)
+
+        for (day, expected) in [("2027-01-01T12:00:00Z", true), ("2027-01-02T12:00:00Z", false)] {
+            let now = try date(day)
+            var stage = RunnerStage(now: now) { $0.lowerBound + ($0.upperBound - $0.lowerBound) * 0.5 }
+            stage.update(actors(PalMood(session: 50, weekly: 50), PalMood(session: 50, weekly: 50)), now: now)
+            stage.advance(to: now.addingTimeInterval(31), calendar: utc)
+            XCTAssertEqual(stage.scene?.kind == .fireworks, expected, day)
+            XCTAssertNotNil(stage.scene)
+        }
     }
 }

@@ -103,6 +103,18 @@ final class CodexProviderTests: XCTestCase {
         await fulfillment(of: [pushed], timeout: 5)
     }
 
+    /// With plugins on, each start clones their repositories and can leave an
+    /// empty folder behind (7,479 of them were found on one Mac).
+    func testStartsCodexWithPluginsOff() async throws {
+        let log = try temporaryDirectory().appendingPathComponent("arguments")
+        let provider = CodexProvider(clientVersion: "test")
+        provider.setExecutableOverride(try makeFakeCodexExecutable(argumentsLog: log).path)
+        defer { provider.shutdown() }
+
+        _ = try await provider.read()
+        XCTAssertEqual(try String(contentsOf: log, encoding: .utf8), "app-server\n-c\nfeatures.plugins=false\n")
+    }
+
     func testLoginReturnsBrowserURLAndCompletes() async throws {
         let fakeCodex = try makeFakeCodexExecutable()
         let provider = CodexProvider(clientVersion: "test")
@@ -856,12 +868,14 @@ func fakeServerPath() throws -> String {
     try XCTUnwrap(Bundle.module.url(forResource: "fake_app_server", withExtension: "py", subdirectory: "Fixtures")).path
 }
 
-/// A stand-in `codex` executable that ignores `app-server` and runs the fake.
-func makeFakeCodexExecutable(environment: [String: String] = [:]) throws -> URL {
+/// A stand-in `codex` executable that ignores its arguments and runs the fake.
+/// `argumentsLog` receives them, one per line.
+func makeFakeCodexExecutable(environment: [String: String] = [:], argumentsLog: URL? = nil) throws -> URL {
     let directory = try temporaryDirectory()
     let executable = directory.appendingPathComponent("codex")
     let variables = environment.map { "\($0.key)=\(StatuslineBridge.shellQuote($0.value)) " }.joined()
-    let script = "#!/bin/sh\nexec /usr/bin/env \(variables)python3 \(StatuslineBridge.shellQuote(try fakeServerPath()))\n"
+    let record = argumentsLog.map { "printf '%s\\n' \"$@\" > \(StatuslineBridge.shellQuote($0.path))\n" } ?? ""
+    let script = "#!/bin/sh\n\(record)exec /usr/bin/env \(variables)python3 \(StatuslineBridge.shellQuote(try fakeServerPath()))\n"
     try Data(script.utf8).write(to: executable)
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
     return executable

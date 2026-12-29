@@ -50,8 +50,8 @@ version and notarization before quitting a running copy. It keeps macOS
 quarantine protections intact.
 
 Manual download:
-[Howmuchusage-2.6.0-universal-macos.zip](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.6.0-universal-macos.zip)
-([SHA-256](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.6.0-universal-macos.zip.sha256)).
+[Howmuchusage-2.7.0-universal-macos.zip](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.7.0-universal-macos.zip)
+([SHA-256](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.7.0-universal-macos.zip.sha256)).
 Move the app to Applications and open it. If verification fails, keep the
 existing copy and check the release source.
 
@@ -59,11 +59,21 @@ existing copy and check the release source.
 
 - **Menu bar**: two rows per service, `5h` session and `1w` weekly, with the
   percent left and a thin battery bar. `CL` = Claude, `CX` = Codex. A plan
-  without those windows shows the one it has instead (Codex Free: `30d`).
+  without those windows shows the one it has instead (Codex Free: `30d`). A
+  plan with a weekly limit only shows `MAX` for the five hours.
 - **Popover**, per service: plan, freshness and source, reset times, and
   - Claude per-model weekly caps (for example *Weekly · Fable*),
   - Claude cloud session credits (`$235.28 of $250 left · expires in …`),
   - Codex credits when the account has them.
+- **Silhouette** and **Line art** (Settings › Style): smooth animals that sit,
+  walk and run with your activity. The solid part of the body is the 5-hour
+  limit, the ground line the week; without a 5-hour limit the body is the week
+  and a ∞ floats above. Pick a cat, puppy, bunny or fox for each service. Rest
+  the pointer on one to pet it, or Option-click it. The gallop follows
+  Eadweard Muybridge's 1887 photographs of a running cat.
+
+  ![Silhouette and Line art animals running](docs/images/runners.gif)
+
 - **Pixel pals** (Settings › Style): instead of bars, a small pixel
   character per service whose body is the gauge — upper gauge 5 hours,
   lower gauge the week. Pick a fox, long cat, whale or snail for Claude and

@@ -497,6 +497,9 @@ final class UsageStore: ObservableObject {
         return policy.scheduledDelay(delay, state: current.poll, nextReset: nextReset, now: now, unit: 0.5)
     }
 
+    /// `-HMUActivity 0|1|2` holds the pals at rest, walking or running, for a check.
+    private static let shownActivity = UserDefaults.standard.string(forKey: "HMUActivity").flatMap(Int.init)
+
     /// What a pixel pal shows for a service: remaining quota of the two
     /// headline rows; a used-up or paused limit sleeps, no value waits.
     func palMood(for provider: Provider) -> (mood: PalMood, stale: Bool) {
@@ -504,7 +507,7 @@ final class UsageStore: ObservableObject {
             return (PalMood(session: 0, weekly: 0, waiting: true), false)
         }
         let lines = UsageDisplay.headlineLines(for: snapshot, freshness: freshness, now: now)
-        let mood = PalMood(snapshot: snapshot, freshness: freshness, now: now, activity: activityLevel[provider] ?? 0)
+        let mood = PalMood(snapshot: snapshot, freshness: freshness, now: now, activity: Self.shownActivity ?? activityLevel[provider] ?? 0)
         return (mood, lines.contains { $0.level == .stale })
     }
 
@@ -576,7 +579,7 @@ final class UsageStore: ObservableObject {
             }
             // Reads every recent session log, so every other check is enough.
             measureActivity.toggle()
-            if settings.menuBarStyle == .pals, measureActivity {
+            if settings.menuBarStyle.hasCharacters, measureActivity {
                 let meter = activityMeter
                 let levels = await Task.detached(priority: .utility) {
                     Dictionary(uniqueKeysWithValues: Provider.allCases.map { ($0, meter.level($0)) })

@@ -1,5 +1,15 @@
 # Howmuchusage Release Notes
 
+## 2.7.0
+
+- Two new menu bar styles: Silhouette, smooth animals that run faster the busier you are, and Line art, the same animals drawn with one line. Pick a cat, puppy, bunny or fox for each service. The pixel pals and the bars are still there.
+- The pals react: rest the pointer on one to pet it, or Option-click it for a snack or a somersault. They play together now and then, celebrate a refilled limit, and dress for some days and hours.
+- After this update a small window under the menu bar item shows the new styles once.
+- Plans without a five-hour limit (Claude's 20x plan, Codex Pro) show one big gauge for the week and a floating ∞. The popover shows "MAX" for the five hours. This follows what the service reports for the account, so it changes by itself with the plan.
+- The popover closes when you click anywhere else. macOS sometimes left it open.
+- Codex is started without its plugins, which reading usage does not need. Each start used to clone them and could leave an empty folder in `~/.codex/.tmp`.
+- Much less CPU for the animation: about 2% while running, with one display connected.
+
 ## 2.6.0
 
 - Claude's Fable limit shows in the popover right away, under the weekly limit, without opening the details.
