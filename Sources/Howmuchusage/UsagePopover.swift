@@ -218,7 +218,19 @@ struct PalIcon: View {
     var body: some View {
         let (mood, stale) = store.palMood(for: provider)
         let dark = colorScheme == .dark
+        let look = settings.menuBarStyle.runnerLook
         Menu {
+            if let look {
+                Picker(UIText.t("친구 바꾸기", "Change pal"), selection: provider == .claude ? $settings.claudeRunner : $settings.codexRunner) {
+                    ForEach(RunnerKind.allCases) { kind in
+                        Label { Text(UIText.title(kind)) } icon: {
+                            Image(nsImage: RunnerImage.make(kind, look: look, provider: provider, mood: mood, stale: stale, dark: dark))
+                        }
+                        .tag(kind)
+                    }
+                }
+                .pickerStyle(.inline)
+            } else {
             Picker(UIText.t("친구 바꾸기", "Change pal"), selection: selection) {
                 ForEach(PalKind.allCases) { kind in
                     Label {
@@ -230,8 +242,13 @@ struct PalIcon: View {
                 }
             }
             .pickerStyle(.inline)
+            }
         } label: {
-            Image(nsImage: PalImage.make(settings.pal(for: provider), provider: provider, mood: mood, stale: stale, dark: dark))
+            if let look {
+                Image(nsImage: RunnerImage.make(settings.runner(for: provider), look: look, provider: provider, mood: mood, stale: stale, dark: dark))
+            } else {
+                Image(nsImage: PalImage.make(settings.pal(for: provider), provider: provider, mood: mood, stale: stale, dark: dark))
+            }
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
@@ -260,12 +277,36 @@ struct PalIcon: View {
         }
         .animation(.easeOut(duration: 0.12), value: hovering)
         .help(UIText.t("눌러서 친구 바꾸기", "Click to change the pal"))
-        .accessibilityLabel(UIText.t("\(provider.displayName) 친구: \(UIText.title(settings.pal(for: provider)))",
-                                     "\(provider.displayName) pal: \(UIText.title(settings.pal(for: provider)))"))
+        .accessibilityLabel(UIText.t("\(provider.displayName) 친구: \(name)", "\(provider.displayName) pal: \(name)"))
+    }
+
+    private var name: String {
+        settings.menuBarStyle.runnerLook == nil ? UIText.title(settings.pal(for: provider)) : UIText.title(settings.runner(for: provider))
     }
 
     private var selection: Binding<PalKind> {
         provider == .claude ? $settings.claudePal : $settings.codexPal
+    }
+}
+
+/// A runner sitting still, as an image.
+enum RunnerImage {
+    static func make(_ kind: RunnerKind, look: RunnerLook, provider: Provider, mood: PalMood, stale: Bool, dark: Bool) -> NSImage {
+        var picture = RunnerPicture(look: look)
+        picture.figures = [.init(provider: provider, kind: kind, mood: mood, pose: RunnerPose(move: mood.sleeping ? .sleep : .sit, step: 1), stale: stale)]
+        return make(picture, dark: dark)
+    }
+
+    /// `scale` enlarges it for a preview.
+    static func make(_ picture: RunnerPicture, dark: Bool, scale: CGFloat = 1) -> NSImage {
+        let size = NSSize(width: picture.width * scale, height: (Runners.height + 3) * scale)
+        return NSImage(size: size, flipped: true) { _ in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            context.scaleBy(x: scale, y: scale)
+            context.translateBy(x: 0, y: 2.5)
+            picture.draw(in: context, darkBar: dark)
+            return true
+        }
     }
 }
 
@@ -607,15 +648,19 @@ struct SettingsScreen: View {
             }
             SettingRow(UIText.t("메뉴바 모양", "Style")) {
                 Picker("", selection: $settings.menuBarStyle) {
-                    ForEach(MenuBarStyle.allCases) { Text($0 == .pals ? UIText.t("픽셀 친구", "Pixel pals") : UIText.t("막대", "Bars")).tag($0) }
+                    ForEach(MenuBarStyle.allCases) { Text(UIText.title($0)).tag($0) }
                 }
                 .labelsHidden()
-                .pickerStyle(.segmented)
                 .fixedSize()
             }
-            if settings.menuBarStyle == .pals {
-                SettingRow(UIText.t("Claude 친구", "Claude pal")) { palPicker($settings.claudePal) }
-                SettingRow(UIText.t("Codex 친구", "Codex pal")) { palPicker($settings.codexPal) }
+            if settings.menuBarStyle.hasCharacters {
+                if settings.menuBarStyle.runnerLook != nil {
+                    SettingRow(UIText.t("Claude 친구", "Claude pal")) { runnerPicker($settings.claudeRunner) }
+                    SettingRow(UIText.t("Codex 친구", "Codex pal")) { runnerPicker($settings.codexRunner) }
+                } else {
+                    SettingRow(UIText.t("Claude 친구", "Claude pal")) { palPicker($settings.claudePal) }
+                    SettingRow(UIText.t("Codex 친구", "Codex pal")) { palPicker($settings.codexPal) }
+                }
                 SettingRow(UIText.t("숫자 표시", "Show numbers")) {
                     Toggle("", isOn: $settings.palNumbers).labelsHidden().toggleStyle(.switch).controlSize(.small)
                         .help(UIText.t("Claude는 왼쪽, Codex는 오른쪽에 남은 %를 표시해요.", "Shows the percent left: Claude's on the left, Codex's on the right."))
@@ -707,6 +752,14 @@ struct SettingsScreen: View {
             launchAtLogin = SMAppService.mainApp.status == .enabled
             bridgeInstalled = store.bridge.isInstalled
         }
+    }
+
+    private func runnerPicker(_ selection: Binding<RunnerKind>) -> some View {
+        Picker("", selection: selection) {
+            ForEach(RunnerKind.allCases) { Text(UIText.title($0)).tag($0) }
+        }
+        .labelsHidden()
+        .fixedSize()
     }
 
     private func palPicker(_ selection: Binding<PalKind>) -> some View {
@@ -924,6 +977,24 @@ enum UIText {
         case .both: return t("둘 다", "Both")
         case .claude: return "Claude"
         case .codex: return "Codex"
+        }
+    }
+
+    static func title(_ style: MenuBarStyle) -> String {
+        switch style {
+        case .bars: return t("막대", "Bars")
+        case .pals: return t("픽셀 친구", "Pixel pals")
+        case .silhouette: return t("실루엣", "Silhouette")
+        case .line: return t("한 줄 그림", "Line art")
+        }
+    }
+
+    static func title(_ kind: RunnerKind) -> String {
+        switch kind {
+        case .cat: return t("고양이", "Cat")
+        case .puppy: return t("강아지", "Puppy")
+        case .bunny: return t("토끼", "Bunny")
+        case .fox: return t("여우", "Fox")
         }
     }
 

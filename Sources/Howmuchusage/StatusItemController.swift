@@ -5,12 +5,14 @@ import SwiftUI
 import UsageCore
 
 @MainActor
-final class StatusItemController: NSObject {
+final class StatusItemController: NSObject, NSPopoverDelegate {
     private let store: UsageStore
     private let statusItem: NSStatusItem
     private let statusView: UsageStatusView
     private let palView: PalStatusView
     private let pals = PalAnimator()
+    private var stage = RunnerStage()
+    private let newsPopover = NSPopover()
     private var palTimer: Timer?
     private var palTimerInterval: TimeInterval = 0
     private var screensAsleep = false
@@ -42,10 +44,11 @@ final class StatusItemController: NSObject {
 
         statusView.onClick = { [weak self] in self?.togglePopover() }
         palView.onClick = { [weak self] in self?.togglePopover() }
+        palView.onTouch = { [weak self] touch, provider in self?.play(touch, with: provider) }
         if let button = statusItem.button {
             button.title = ""
             button.image = nil
-            for view in [statusView, palView] as [NSView] {
+            for view in [statusView, palView, palView.canvas] as [NSView] {
                 button.addSubview(view)
                 view.frame = button.bounds
                 view.autoresizingMask = [.width, .height]
@@ -53,6 +56,8 @@ final class StatusItemController: NSObject {
         }
 
         popover.behavior = .transient
+        popover.delegate = self
+        newsPopover.delegate = self
         let hosting = NSHostingController(rootView: UsagePopover(store: store, settings: store.settings, updates: updates))
         hosting.sizingOptions = [.preferredContentSize]
         popover.contentViewController = hosting
@@ -73,7 +78,7 @@ final class StatusItemController: NSObject {
 
     private var isCompact: Bool {
         // Pals are already smaller than the compact numbers.
-        if store.settings.menuBarStyle == .pals { return false }
+        if store.settings.menuBarStyle.hasCharacters { return false }
         switch store.settings.menuBarSize {
         case .full: return false
         case .compact: return true
@@ -95,7 +100,7 @@ final class StatusItemController: NSObject {
             }
         })
         observers.append(center.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.tryFullSize(force: true) }
+            Task { @MainActor in self?.tryFullSize(force: true); self?.render() }
         })
         // Occlusion notifications are not guaranteed for status items; poll lightly as a backstop.
         let timer = Timer(timeInterval: 3, repeats: true) { [weak self] _ in
@@ -173,6 +178,7 @@ final class StatusItemController: NSObject {
 
     func showPopover() {
         guard let button = statusItem.button, !popover.isShown else { return }
+        newsPopover.close()
         if isHiddenForSpace {
             // Relaunching the app is the way back when macOS hides the item:
             // shrink it and show the same controls in a window instead.
@@ -186,8 +192,64 @@ final class StatusItemController: NSObject {
         }
         store.popoverOpened()
         NSApp.activate(ignoringOtherApps: true)
+        shownAt = Date()
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        watchOutside()
     }
+
+    // MARK: - Closing
+
+    private var outsideClicks: Any?
+    private var outsideObservers: [NSObjectProtocol] = []
+    private var closedFromOutsideAt = Date.distantPast
+    private var newsShownAt = Date.distantPast
+    private var shownAt = Date.distantPast
+
+    /// `.transient` only closes a popover while this app is active, and macOS
+    /// may refuse to activate a menu bar app. So clicks in other apps, another
+    /// app coming forward and a change of space are watched for here.
+    private func watchOutside() {
+        guard outsideClicks == nil else { return }
+        outsideClicks = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
+            Task { @MainActor in self?.closeFromOutside() }
+        }
+        let center = NSWorkspace.shared.notificationCenter
+        outsideObservers = [
+            center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+                let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                guard app?.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+                Task { @MainActor in
+                    // News of the switch before this one can arrive just after opening.
+                    guard let self, Date().timeIntervalSince(self.shownAt) > 0.5 else { return }
+                    self.closeFromOutside()
+                }
+            },
+            center.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.closeFromOutside() }
+            }
+        ]
+    }
+
+    private func closeFromOutside() {
+        if popover.isShown || fallbackPanel?.isVisible == true {
+            closedFromOutsideAt = Date()
+            popover.close()
+            fallbackPanel?.orderOut(nil)
+        }
+        // It appears by itself, so a click already on its way must not hide it.
+        if newsPopover.isShown, Date().timeIntervalSince(newsShownAt) > 3 { newsPopover.close() }
+        stopWatchingOutsideIfClosed()
+    }
+
+    private func stopWatchingOutsideIfClosed() {
+        guard !popover.isShown, !newsPopover.isShown, fallbackPanel?.isVisible != true else { return }
+        if let outsideClicks { NSEvent.removeMonitor(outsideClicks) }
+        outsideClicks = nil
+        outsideObservers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
+        outsideObservers = []
+    }
+
+    func popoverDidClose(_ notification: Notification) { stopWatchingOutsideIfClosed() }
 
     private func showFallbackPanel() {
         store.popoverOpened()
@@ -217,7 +279,9 @@ final class StatusItemController: NSObject {
             panel.setFrameOrigin(NSPoint(x: visible.maxX - size.width - 12, y: visible.maxY - size.height - 8))
         }
         NSApp.activate(ignoringOtherApps: true)
+        shownAt = Date()
         panel.makeKeyAndOrderFront(nil)
+        watchOutside()
     }
 
     /// True while the popover or its fallback window is on screen.
@@ -230,7 +294,8 @@ final class StatusItemController: NSObject {
     private func togglePopover() {
         if popover.isShown {
             popover.performClose(nil)
-        } else {
+        } else if Date().timeIntervalSince(closedFromOutsideAt) > 0.3 {
+            // Otherwise this very click has just closed it.
             showPopover()
         }
     }
@@ -241,9 +306,10 @@ final class StatusItemController: NSObject {
         // The item is drawn by hand, so without this VoiceOver has nothing to read.
         statusItem.button?.setAccessibilityLabel("Howmuchusage. " + summary.replacingOccurrences(of: "\n", with: ". "))
 
-        let usePals = store.settings.menuBarStyle == .pals
+        let usePals = store.settings.menuBarStyle.hasCharacters
         statusView.isHidden = usePals
         palView.isHidden = !usePals
+        palView.canvas.isHidden = !usePals || !palView.usesLayers
         if usePals {
             renderPals()
             return
@@ -280,18 +346,31 @@ final class StatusItemController: NSObject {
 
     private func renderPals() {
         let providers = store.visibleProviders
-        pals.still = reduceMotion
-        pals.update(providers.map { provider in
-            let (mood, stale) = store.palMood(for: provider)
-            return PalAnimator.Pal(provider: provider, kind: store.settings.pal(for: provider), mood: mood, stale: stale)
-        })
+        let look = store.settings.menuBarStyle.runnerLook
+        if let look {
+            stage.look = look
+            stage.still = reduceMotion
+            stage.update(providers.map { provider in
+                let (mood, stale) = store.palMood(for: provider)
+                return RunnerStage.Actor(provider: provider, kind: store.settings.runner(for: provider), mood: mood, stale: stale)
+            }, now: Date())
+        } else {
+            pals.still = reduceMotion
+            pals.update(providers.map { provider in
+                let (mood, stale) = store.palMood(for: provider)
+                return PalAnimator.Pal(provider: provider, kind: store.settings.pal(for: provider), mood: mood, stale: stale)
+            })
+        }
         // Optional numbers sit outside the pair: Claude's on the left, Codex's on the right.
         let showNumbers = store.settings.palNumbers
         palView.numbers = showNumbers ? Dictionary(uniqueKeysWithValues: providers.map { ($0, palNumbers(for: $0)) }) : [:]
         palView.numbersLeft = showNumbers && providers.contains(.claude)
         palView.numbersRight = showNumbers && providers.contains(.codex)
         let digits = CGFloat((palView.numbersLeft ? 1 : 0) + (palView.numbersRight ? 1 : 0)) * PalStatusView.numbersWidth
-        let width = CGFloat(PixelPals.pairWidth(count: providers.count) + 4) + digits
+        palView.providers = providers
+        palView.usesLayers = NSScreen.screens.count == 1
+        let figures = look == nil ? CGFloat(PixelPals.pairWidth(count: providers.count)) : RunnerPicture.width(count: providers.count)
+        let width = figures + 4 + digits
         if statusItem.length != width { statusItem.length = width }
         drawPals()
         schedulePalTimer()
@@ -302,7 +381,10 @@ final class StatusItemController: NSObject {
         guard let snapshot = store.state(for: provider).snapshot, let freshness = store.freshness(for: provider) else {
             return [.init(text: "--", level: .stale), .init(text: "--", level: .stale)]
         }
-        return PalMood.slots(snapshot, freshness: freshness, now: store.now).map { row in
+        let rows = PalMood.slots(snapshot, freshness: freshness, now: store.now)
+        // One limit, one number, drawn larger.
+        if rows[0]?.isUnlimited == true, let week = rows[1] { return [.init(text: week.percentText, level: week.level)] }
+        return rows.map { row in
             guard let line = row else { return .init(text: "", level: .stale) }
             if line.isPaused { return .init(text: "Ⅱ", level: .critical) }
             return .init(text: line.percentText, level: line.level)
@@ -310,7 +392,45 @@ final class StatusItemController: NSObject {
     }
 
     private func drawPals() {
-        palView.content = pals.content(now: Date())
+        if store.settings.menuBarStyle.runnerLook != nil {
+            palView.picture = stage.picture(at: Date())
+        } else {
+            palView.picture = nil
+            palView.content = pals.content(now: Date())
+        }
+    }
+
+    /// A hand on the pet: hovering strokes it, Option-click brings a snack or
+    /// a somersault. A plain click always opens the usage.
+    private func play(_ touch: PalStatusView.Touch, with provider: Provider) {
+        guard store.settings.menuBarStyle.runnerLook != nil, stage.scene == nil,
+              let index = stage.actors.firstIndex(where: { $0.provider == provider }) else { return }
+        stage.play(touch == .hover ? .pet : Bool.random() ? .snack : .hop, actor: index, now: Date())
+        drawPals()
+        schedulePalTimer()
+    }
+
+    // MARK: - News
+
+    /// Shows once after an update, when someone is there to see it.
+    private func showNewsIfDue() {
+        guard store.settings.hasUnseenNews, !newsPopover.isShown, !isShowingUsage, unseen == nil, !screensAsleep,
+              let button = statusItem.button, !isHiddenForSpace else { return }
+        store.settings.markNewsSeen()
+        let view = NewsView(settings: store.settings) { [weak self] in self?.newsPopover.close() }
+        let hosting = NSHostingController(rootView: view)
+        hosting.sizingOptions = [.preferredContentSize]
+        newsPopover.contentViewController = hosting
+        // Stays until it is answered; it does not take the keyboard.
+        newsPopover.behavior = .applicationDefined
+        newsPopover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        newsShownAt = Date()
+        watchOutside()
+        log.notice("news: shown")
+    }
+
+    func announceNewsSoon() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.showNewsIfDue() }
     }
 
     private var reduceMotion: Bool {
@@ -329,12 +449,20 @@ final class StatusItemController: NSObject {
             stopPalTimer()
             return
         }
-        let interval = pals.tickInterval
+        let runs = store.settings.menuBarStyle.runnerLook != nil
+        let interval = runs ? stage.tickInterval : pals.tickInterval
         guard palTimer == nil || abs(interval - palTimerInterval) > 0.001 else { return }
         stopPalTimer()
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
+                if self.store.settings.menuBarStyle.runnerLook != nil {
+                    // Equal pictures are not drawn again.
+                    self.stage.advance(to: Date())
+                    self.drawPals()
+                    if abs(self.stage.tickInterval - self.palTimerInterval) > 0.001 { self.schedulePalTimer() }
+                    return
+                }
                 if self.pals.tick(now: Date()) { self.drawPals() }
                 if abs(self.pals.tickInterval - self.palTimerInterval) > 0.001 { self.schedulePalTimer() }
             }
@@ -368,6 +496,7 @@ final class StatusItemController: NSObject {
         unseen = reason
         log.notice("pals: \(reason.map { "still, " + $0 } ?? "moving", privacy: .public)")
         render()
+        if reason == nil { announceNewsSoon() }
     }
 
     private func observeScreenSleep() {
@@ -698,7 +827,84 @@ final class PalStatusView: NSView {
     }
 
     var content = Content() {
-        didSet { if content != oldValue { needsDisplay = true } }
+        didSet { if content != oldValue { figuresChanged() } }
+    }
+
+    /// Runners instead of pixels.
+    var picture: RunnerPicture? {
+        didSet { if picture != oldValue { figuresChanged() } }
+    }
+
+    // MARK: Layers
+
+    /// Redrawing a status item makes macOS rebuild every copy it keeps of it,
+    /// about ten times the cost of the drawing itself. Swapping a layer's
+    /// contents skips that (10% against 0.3% CPU at ten frames a second,
+    /// measured 2026-12-30). The copies on other displays then stand still,
+    /// so with more than one display the figures are drawn the usual way.
+    var usesLayers = false {
+        didSet {
+            guard usesLayers != oldValue else { return }
+            canvas.isHidden = !usesLayers || isHidden
+            needsDisplay = true
+            figuresChanged()
+        }
+    }
+
+    /// Holds the layers. It must sit on the status item's button beside this
+    /// view: as a subview of this one, macOS draws the whole item blank.
+    final class Canvas: NSView {
+        let figures = [CALayer(), CALayer()]
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            isHidden = true
+            figures.forEach { layer?.addSublayer($0) }
+        }
+
+        @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
+
+        // Clicks belong to the view below.
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    let canvas = Canvas(frame: .zero)
+
+    override func layout() {
+        super.layout()
+        if usesLayers { updateLayers() }
+    }
+
+    private var darkBar: Bool { effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua }
+
+    private func figuresChanged() {
+        if usesLayers { updateLayers() } else { needsDisplay = true }
+    }
+
+    private func updateLayers() {
+        let images = figureImages(darkBar: darkBar)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (index, layer) in canvas.figures.enumerated() {
+            guard index < images.count else { layer.contents = nil; continue }
+            let (image, rect, pixelated) = images[index]
+            layer.contentsScale = scale
+            layer.magnificationFilter = pixelated ? .nearest : .linear
+            // This view counts from the top, layers from the bottom.
+            layer.frame = CGRect(x: rect.minX, y: bounds.height - rect.maxY, width: rect.width, height: rect.height)
+            layer.contents = image
+        }
+        CATransaction.commit()
+    }
+
+    /// What to show for the current picture or pixels, and where.
+    private func figureImages(darkBar: Bool) -> [(CGImage, CGRect, pixelated: Bool)] {
+        if let picture { return runnerImages(picture, darkBar: darkBar) }
+        guard !content.pixels.isEmpty, let image = frame(for: content, darkBar: darkBar) else { return [] }
+        let x = 2 + (numbersLeft ? Self.numbersWidth : 0) - CGFloat(Self.margin)
+        let y = floor((bounds.height - CGFloat(PixelPals.height)) / 2) - CGFloat(Self.margin)
+        return [(image, CGRect(x: x, y: y, width: CGFloat(image.width), height: CGFloat(image.height)), true)]
     }
 
     struct Number: Equatable {
@@ -710,7 +916,7 @@ final class PalStatusView: NSView {
     static let numbersWidth: CGFloat = 26
 
     var numbers: [Provider: [Number]] = [:] {
-        didSet { if numbers != oldValue { numberTexts = [:]; needsDisplay = true } }
+        didSet { if numbers != oldValue { numberTexts = [:]; numbersPicture = nil; needsDisplay = true } }
     }
     var numbersLeft = false {
         didSet { if numbersLeft != oldValue { needsDisplay = true } }
@@ -725,6 +931,12 @@ final class PalStatusView: NSView {
         let content: Content
         let darkBar: Bool
     }
+    private var runnerFrames: [RunnerKey: CGImage] = [:]
+    private struct RunnerKey: Hashable {
+        let picture: RunnerPicture
+        let darkBar: Bool
+        let scale: CGFloat
+    }
     /// The numbers change every few minutes, the pals up to five times a
     /// second, so their styled text is kept between frames.
     /// Dimmed colors are resolved when made, so each bar color has its own.
@@ -736,26 +948,105 @@ final class PalStatusView: NSView {
 
     var onClick: (() -> Void)?
 
+    enum Touch { case hover, play }
+    /// Whose half of the item was touched.
+    var onTouch: ((Touch, Provider) -> Void)?
+    var providers: [Provider] = []
+    private var hover: DispatchWorkItem?
+
+    private func provider(at event: NSEvent) -> Provider? {
+        guard providers.count > 1 else { return providers.first }
+        let numbers = (numbersLeft ? Self.numbersWidth : 0, numbersRight ? Self.numbersWidth : 0)
+        let middle = numbers.0 + (bounds.width - numbers.0 - numbers.1) / 2
+        return convert(event.locationInWindow, from: nil).x < middle ? providers[0] : providers[1]
+    }
+
     override var isFlipped: Bool { true }
-    override func mouseDown(with event: NSEvent) { onClick?() }
+    override func mouseDown(with event: NSEvent) {
+        hover?.cancel()
+        if picture != nil, event.modifierFlags.contains(.option), let provider = provider(at: event) {
+            onTouch?(.play, provider)
+        } else {
+            onClick?()
+        }
+    }
     override func rightMouseDown(with event: NSEvent) { onClick?() }
-    override func viewDidChangeEffectiveAppearance() { needsDisplay = true }
+    override func viewDidChangeEffectiveAppearance() {
+        needsDisplay = true
+        figuresChanged()
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        guard picture != nil, let provider = provider(at: event) else { return }
+        hover?.cancel()
+        // Passing over on the way elsewhere is not petting.
+        let work = DispatchWorkItem { [weak self] in self?.onTouch?(.hover, provider) }
+        hover = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7, execute: work)
+    }
+
+    override func mouseExited(with event: NSEvent) { hover?.cancel() }
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         // The menu bar follows the wallpaper; outlines flip to stay visible.
-        let darkBar = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        drawNumbers(darkBar: darkBar)
-        guard !content.pixels.isEmpty, let context = NSGraphicsContext.current?.cgContext,
-              let image = frame(for: content, darkBar: darkBar) else { return }
-        let originX = 2 + (numbersLeft ? Self.numbersWidth : 0) - CGFloat(Self.margin)
-        let originY = floor((bounds.height - CGFloat(PixelPals.height)) / 2) - CGFloat(Self.margin)
-        let rect = CGRect(x: originX, y: originY, width: CGFloat(image.width), height: CGFloat(image.height))
+        let darkBar = darkBar
+        drawNumbersOnce(darkBar: darkBar)
+        guard !usesLayers else { return }
+        for (image, rect, pixelated) in figureImages(darkBar: darkBar) { put(image, in: rect, smooth: !pixelated) }
+    }
+
+    private func runnerImages(_ picture: RunnerPicture, darkBar: Bool) -> [(CGImage, CGRect, pixelated: Bool)] {
+        let top: CGFloat = 5
+        let origin = CGPoint(x: 2 + (numbersLeft ? Self.numbersWidth : 0), y: floor((bounds.height - Runners.height) / 2) - top)
+        let size = CGSize(width: picture.width, height: Runners.height + top)
+        // Scenes mix the two and pass quickly; the rest is drawn once.
+        let layers = picture.scene == nil ? picture.figures.indices.map(picture.alone) : [picture]
+        return layers.compactMap { layer in
+            let key = RunnerKey(picture: layer, darkBar: darkBar, scale: scale)
+            let image: CGImage
+            if let kept = runnerFrames[key] {
+                image = kept
+            } else {
+                guard let made = bitmap(size, draw: { context in
+                    context.translateBy(x: 0, y: top)
+                    layer.draw(in: context, darkBar: darkBar)
+                }) else { return nil }
+                if layer.scene == nil {
+                    if runnerFrames.count >= 240 { runnerFrames.removeAll() }
+                    runnerFrames[key] = made
+                }
+                image = made
+            }
+            return (image, CGRect(origin: origin, size: size), false)
+        }
+    }
+
+    private var scale: CGFloat { window?.backingScaleFactor ?? 2 }
+
+    /// A bitmap at the screen's scale, drawn with y growing downward.
+    private func bitmap(_ size: CGSize, draw: (CGContext) -> Void) -> CGImage? {
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: Int(size.width * scale), height: Int(size.height * scale), bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.scaleBy(x: scale, y: scale)
+        context.translateBy(x: 0, y: size.height); context.scaleBy(x: 1, y: -1)
+        draw(context)
+        return context.makeImage()
+    }
+
+    private func put(_ image: CGImage, in rect: CGRect, smooth: Bool = true) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
         context.saveGState()
-        context.interpolationQuality = .none
+        if !smooth { context.interpolationQuality = .none }
         // The view is flipped, images are not.
-        context.translateBy(x: 0, y: rect.midY * 2)
-        context.scaleBy(x: 1, y: -1)
+        context.translateBy(x: 0, y: rect.midY * 2); context.scaleBy(x: 1, y: -1)
         context.draw(image, in: rect)
         context.restoreGState()
     }
@@ -793,6 +1084,26 @@ final class PalStatusView: NSView {
         frames[key] = image
         return image
     }
+    /// Text is slow to draw and changes every few minutes, so it is kept as a
+    /// picture between frames.
+    private func drawNumbersOnce(darkBar: Bool) {
+        guard numbersLeft || numbersRight else { return }
+        let key = NumbersKey(size: bounds.size, scale: scale, left: numbersLeft, right: numbersRight, darkBar: darkBar)
+        if numbersPicture?.key != key {
+            let image = bitmap(bounds.size) { context in
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+                effectiveAppearance.performAsCurrentDrawingAppearance { drawNumbers(darkBar: darkBar) }
+                NSGraphicsContext.restoreGraphicsState()
+            }
+            numbersPicture = image.map { (key, $0) }
+        }
+        if let image = numbersPicture?.image { put(image, in: bounds) }
+    }
+
+    private struct NumbersKey: Equatable { let size: CGSize, scale: CGFloat, left: Bool, right: Bool, darkBar: Bool }
+    private var numbersPicture: (key: NumbersKey, image: CGImage)?
+
     /// Two small rows like the compact bars: same font, color only when it matters.
     private func drawNumbers(darkBar: Bool) {
         let rowHeight = bounds.height / 2
@@ -800,7 +1111,13 @@ final class PalStatusView: NSView {
         for (provider, shown) in sides where shown {
             let left = provider == .claude
             let x = left ? 1 : bounds.width - Self.numbersWidth - 1
-            for (index, text) in styledNumbers(for: provider, left: left, darkBar: darkBar).enumerated() {
+            let texts = styledNumbers(for: provider, left: left, darkBar: darkBar)
+            if texts.count == 1 {
+                let height = ceil(texts[0].size().height)
+                texts[0].draw(in: NSRect(x: x, y: (bounds.height - height) / 2, width: Self.numbersWidth - 2, height: height))
+                continue
+            }
+            for (index, text) in texts.enumerated() {
                 let y = CGFloat(index) * rowHeight + max(0, (rowHeight - 8.5) / 2)
                 text.draw(in: NSRect(x: x, y: y, width: Self.numbersWidth - 2, height: 8.5))
             }
@@ -812,9 +1129,10 @@ final class PalStatusView: NSView {
         if let kept = numberTexts[key] { return kept }
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = left ? .right : .left
+        let only = numbers[provider]?.count == 1
         let texts = (numbers[provider] ?? []).prefix(2).map { number in
             NSAttributedString(string: number.text, attributes: [
-                .font: NSFont.monospacedDigitSystemFont(ofSize: 7.4, weight: .bold),
+                .font: NSFont.monospacedDigitSystemFont(ofSize: !only ? 7.4 : number.text.count > 3 ? 7.5 : 9.2, weight: .bold),
                 .foregroundColor: number.level == .good ? NSColor.labelColor : UsageStatusView.color(for: number.level),
                 .paragraphStyle: paragraph
             ])

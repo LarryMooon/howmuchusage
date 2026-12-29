@@ -2,8 +2,12 @@
 
 ## 2.7.0
 
-- Plans without a five-hour limit (Claude's 20x plan, Codex Pro) show "MAX" in its place instead of a blank, in the menu bar and the popover.
-- Pixel pals on such a plan wear a small crown, and their upper gauge turns to shining gold. This follows what the service reports for the account, so it changes by itself with the plan.
+- Two new menu bar styles: Silhouette, smooth animals that run faster the busier you are, and Line art, the same animals drawn with one line. Pick a cat, puppy, bunny or fox for each service. The pixel pals and the bars are still there.
+- The pals react: rest the pointer on one to pet it, or Option-click it for a snack or a somersault. They play together now and then, celebrate a refilled limit, and dress for some days and hours.
+- After this update a small window under the menu bar item shows the new styles once.
+- Plans without a five-hour limit (Claude's 20x plan, Codex Pro) show one big gauge for the week and a floating ∞. The popover shows "MAX" for the five hours. This follows what the service reports for the account, so it changes by itself with the plan.
+- The popover closes when you click anywhere else. macOS sometimes left it open.
+- Much less CPU for the animation: about 2% while running, with one display connected.
 
 ## 2.6.0
 

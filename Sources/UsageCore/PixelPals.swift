@@ -29,7 +29,7 @@ public enum PalKind: String, CaseIterable, Codable, Sendable, Identifiable {
 public enum PalInk: Hashable, Sendable {
     /// Silhouette lines: dark on a light menu bar, light on a dark one.
     case outline
-    case ink, cream, rose, gold, goldLight, goldShade, dust, white, sleepZ, question, sweatLight, sweatDark
+    case ink, cream, rose, gold, goldShade, dust, white, sleepZ, question, sweatLight, sweatDark
     case main, shade, empty, notch, light, warning, critical
 }
 
@@ -53,7 +53,7 @@ public struct PalPixel: Hashable, Sendable {
 }
 
 /// What a pal shows: remaining quota and how it behaves.
-public struct PalMood: Equatable, Sendable {
+public struct PalMood: Hashable, Sendable {
     /// Remaining percent, 0...100.
     public var session: Int?
     public var weekly: Int?
@@ -65,8 +65,7 @@ public struct PalMood: Equatable, Sendable {
     public var activity: Int
     public var frame: Int
     public var blinking: Bool
-    /// No five-hour limit: the upper gauge turns to shining gold and the pal
-    /// wears a crown.
+    /// No five-hour limit: one big gauge for the week, and a floating ∞.
     public var unlimited = false
 
     public init(session: Int?, weekly: Int?, sleeping: Bool = false, waiting: Bool = false,
@@ -103,9 +102,6 @@ public struct PalMood: Equatable, Sendable {
     var inhale: Int { !moving && !waiting && odd ? 1 : 0 }
     var moving: Bool { activity > 0 && !sleeping && !waiting }
     var odd: Bool { frame % 2 == 1 }
-    /// Where the shine is on an unlimited gauge. It moves with the pal's own
-    /// frames, so it costs no extra redraw.
-    var shine: Int? { unlimited ? frame % 8 : nil }
 }
 
 /// Two pals playing together now and then.
@@ -299,7 +295,6 @@ public enum PalPalette {
         case .cream: return 0xFFF4D7
         case .rose: return 0xF38787
         case .gold: return 0xFFCB53
-        case .goldLight: return 0xFFE591
         case .goldShade: return 0xE0A020
         case .dust: return 0xC9BFAE
         case .white: return 0xFFFFFF
@@ -385,7 +380,7 @@ final class PalCanvas {
     /// A horizontal gauge growing away from the body: `x` is the body end,
     /// `direction` the growth direction, `wave` a per-column vertical offset.
     func gauge(_ x: Int, _ y: Int, length: Int, height h: Int, remaining n: Int?, direction: Int,
-               shine: Int? = nil, wave: ((Int, Int) -> Int)? = nil) {
+               wave: ((Int, Int) -> Int)? = nil) {
         guard let n else { return }
         let filled = max(n > 0 ? 1 : 0, PixelPals.jsRound(Double(length * max(0, n)) / 100))
         let fill = Self.gaugeInk(n)
@@ -397,26 +392,18 @@ final class PalCanvas {
                 continue
             }
             px(cx, y - 1 + dy, 1, h + 2, .outline)
-            if let shine {
-                px(cx, y + dy, 1, h, Self.goldInk(i, shine: shine))
-                continue
-            }
             cell(cx, y + dy, h, index: i, length: length, filled: filled, fill: fill)
         }
     }
 
-    static func goldInk(_ index: Int, shine: Int) -> PalInk {
-        // Not cream: on a dark bar that is the outline color, and the gauge
-        // would look broken into pieces.
-        (index - shine + 64) % 8 < 2 ? .goldLight : .gold
-    }
-
-    /// Five wide, or three where there is no room; `y` is the tips' row.
-    func crown(_ x: Int, _ y: Int, width: Int = 5) {
-        for tip in stride(from: 0, to: width, by: 2) { px(x + tip, y, 1, 1, .gold) }
-        px(x, y + 1, width, 1, .gold)
-        px(x, y + 2, width, 1, .goldShade)
-        px(x + width / 2, y + 1, 1, 1, .rose)
+    /// Seven wide, bobbing, with a glint that runs along it.
+    func infinity(_ x: Int, _ y: Int, _ frame: Int) {
+        let y = y + (frame % 4 < 2 ? 0 : 1)
+        let parts = [(1, 0, 2), (4, 0, 2), (0, 1, 1), (3, 1, 1), (6, 1, 1), (1, 2, 2), (4, 2, 2)]
+        for (dx, dy, w) in parts { px(x + dx - 1, y + dy, w + 2, 1, .ink); px(x + dx, y + dy - 1, w, 3, .ink) }
+        for (dx, dy, w) in parts { px(x + dx, y + dy, w, 1, .gold) }
+        let lit = [(1, 0), (3, 1), (5, 2), (6, 1), (5, 0), (3, 1), (1, 2), (0, 1)][frame % 8]
+        px(x + lit.0, y + lit.1, 1, 1, .white)
     }
 
     func eyes(_ mood: PalMood, _ a: Int, _ b: Int, _ y: Int) {
@@ -475,8 +462,13 @@ final class PalCanvas {
                 return PixelPals.jsRound(sin(Double(t.frame) * .pi / 2 + Double(i) * 0.5 + phase) * (t.activity == 2 ? 1.4 : 0.8))
             }
         }
-        gauge(20, 5, length: 17, height: 3, remaining: t.session, direction: -1, shine: t.shine, wave: wave(0))
-        gauge(20, 10, length: 17, height: 3, remaining: t.weekly, direction: -1, wave: wave(1.6))
+        if t.unlimited {
+            gauge(20, 6, length: 17, height: 6, remaining: t.weekly, direction: -1, wave: wave(0.8))
+            infinity(6, 0, t.frame)
+        } else {
+            gauge(20, 5, length: 17, height: 3, remaining: t.session, direction: -1, wave: wave(0))
+            gauge(20, 10, length: 17, height: 3, remaining: t.weekly, direction: -1, wave: wave(1.6))
+        }
         box(19, 7 - t.inhale, 9, 8 + t.inhale, .main); px(21, 12, 5, 2, .cream)
         legs(t, [20, 23, 28, 31], 15)
         box(26, 4, 11, 10, .main)
@@ -485,7 +477,6 @@ final class PalCanvas {
         eyes(t, 29, 33, 7)
         px(28, 10, 1, 1, .rose); px(34, 10, 1, 1, .rose); px(30, 10, 3, 3, .cream); px(31, 10, 1, 1, .ink)
         if t.activity == 2 && t.moving && t.odd { px(15, 16, 2, 1, .dust) }
-        if t.unlimited { crown(29, 1) }
         if t.isLow { sweat(37, 5) }
         if t.sleeping { sleepZ(33, 0, t.frame) }
         if t.waiting { question(22, 0) }
@@ -494,8 +485,13 @@ final class PalCanvas {
     /// The long body carries two stripes as gauges; the tail tip flicks while walking.
     private func cat(_ t: PalMood) {
         box(9, 6 - t.inhale, 26, 9 + t.inhale, .main)
-        gauge(11, 8, length: 21, height: 2, remaining: t.session, direction: 1, shine: t.shine)
-        gauge(11, 11, length: 21, height: 2, remaining: t.weekly, direction: 1)
+        if t.unlimited {
+            gauge(11, 8, length: 21, height: 5, remaining: t.weekly, direction: 1)
+            infinity(17, 1, t.frame)
+        } else {
+            gauge(11, 8, length: 21, height: 2, remaining: t.session, direction: 1)
+            gauge(11, 11, length: 21, height: 2, remaining: t.weekly, direction: 1)
+        }
         let tip = t.moving ? t.frame % 2 : 0
         box(33, 3, 3, 6, .main); box(34 + tip, 1, 3, 4, .main)
         legs(t, [11, 15, 27, 31], 15)
@@ -506,7 +502,6 @@ final class PalCanvas {
         eyes(t, 3, 7, 8)
         px(2, 10, 1, 1, .rose); px(8, 10, 1, 1, .rose); px(4, 10, 3, 2, .cream); px(5, 10, 1, 1, .ink)
         if t.activity == 2 && !t.sleeping && t.odd { px(36, 16, 2, 1, .dust) }
-        if t.unlimited { crown(4, 1) }
         if t.isLow { sweat(0, 4) }
         if t.sleeping { sleepZ(4, 0, t.frame) }
         if t.waiting { question(16, 1) }
@@ -523,13 +518,13 @@ final class PalCanvas {
                 return PixelPals.jsRound(-lift * 4 * u * (1 - u) + fall * u) + spray
             }
         }
-        func stream(_ y: Int, _ length: Int, _ n: Int?, _ lift: Double, _ fall: Double, shine: Int? = nil) {
+        func stream(_ y: Int, _ length: Int, _ n: Int?, _ lift: Double, _ fall: Double) {
             guard let n else { return }
             let w = arc(lift, fall)
             let filled = PixelPals.jsRound(Double(length * max(0, n)) / 100)
-            gauge(11, y, length: length, height: 2, remaining: n, direction: 1, shine: shine, wave: w)
+            gauge(11, y, length: length, height: 2, remaining: n, direction: 1, wave: w)
             // Shimmer travels along the water; drops fall from the tip.
-            if filled > 1 && shine == nil {
+            if filled > 1 {
                 for i in 0..<(filled - 1) where (i + (t.sleeping ? 0 : t.frame)) % 4 == 0 {
                     px(11 + i, y + 1 + w(i, length), 1, 1, .white)
                 }
@@ -541,8 +536,12 @@ final class PalCanvas {
                 if k == 2 { px(tx - 2, ty + 1, 1, 1, .light) }
             }
         }
-        stream(2, 21, t.session, 1.6, 0, shine: t.shine)
-        stream(6, 14, t.weekly, 1, 0)
+        if t.unlimited {
+            gauge(11, 3, length: 20, height: 4, remaining: t.weekly, direction: 1, wave: arc(1.6, 0))
+        } else {
+            stream(2, 21, t.session, 1.6, 0)
+            stream(6, 14, t.weekly, 1, 0)
+        }
         blob([(10, 27, 30), (11, 27, 31), (12, 27, 31), (13, 26, 30)], .main)
         blob([(6 + fy, 30, 31), (6 + fy, 35, 36), (7 + fy, 30, 32), (7 + fy, 34, 36), (8 + fy, 31, 35), (9 + fy, 32, 34)], .main)
         blob([(8, 5, 17), (9, 3, 21), (10, 2, 24), (11, 1, 27), (12, 1, 27), (13, 1, 27), (14, 1, 27),
@@ -550,7 +549,7 @@ final class PalCanvas {
         px(4, 15 - t.inhale, 19, 1 + t.inhale, .cream); px(6, 16, 15, 1, .cream)
         eyes(t, 6, 6, 10)
         px(7, 13, 1, 1, .rose); px(2, 13, 3, 1, .ink); px(9, 8, 2, 1, .ink)
-        if t.unlimited { crown(3, 5) }
+        if t.unlimited { infinity(1, 2, t.frame) }
         if t.isLow { sweat(1, 7) }
         if t.sleeping { sleepZ(4, 3, t.frame) }
         if t.waiting { question(17, 3) }
@@ -583,7 +582,8 @@ final class PalCanvas {
                 let fraction = (atan2(dx, -dy) + 2 * .pi).truncatingRemainder(dividingBy: 2 * .pi) / (2 * .pi)
                 var ink: PalInk?
                 if d <= 8.3 && d > 7.3 { ink = .outline }
-                else if d > 4.6 && d <= 7.3 { ink = t.shine.map { Self.goldInk(Int(fraction * 24), shine: $0) } ?? part(t.session, fraction, 0.05) }
+                else if t.unlimited && d <= 7.3 { ink = part(t.weekly, fraction, 0.05) }
+                else if d > 4.6 && d <= 7.3 { ink = part(t.session, fraction, 0.05) }
                 else if d > 3.7 && d <= 4.6 { ink = .outline }
                 else if d <= 3.7 { ink = part(t.weekly, fraction, 0.09) }
                 if ink != nil && dx > -0.6 && dx < 0 && dy < 0 && d <= 7.3 { ink = .outline }
@@ -592,7 +592,7 @@ final class PalCanvas {
         }
         px(19, 7 + bob, 2, 2, .outline)
         if t.moving && t.activity == 2 && t.odd { px(34, 17, 2, 1, .dust) }
-        if t.unlimited { crown(3, 5, width: 3) }
+        if t.unlimited { infinity(30, 6, t.frame) }
         if t.isLow { sweat(9, 8) }
         if t.sleeping { sleepZ(10, 4, t.frame) }
         if t.waiting { question(9, 3) }

@@ -717,11 +717,15 @@ final class PixelPalsTests: XCTestCase {
         return mood
     }
 
-    func testNoSessionLimitGetsACrownAndAGoldGauge() {
+    func testNoSessionLimitShowsOneGaugeAndInfinity() {
         for kind in PalKind.allCases {
             let gold = { (mood: PalMood) in PixelPals.pixels(kind, mood: mood).filter { $0.ink == .gold }.count }
             XCTAssertEqual(gold(PalMood(session: 100, weekly: 42)), 0, "\(kind)")
-            XCTAssertGreaterThan(gold(Self.unlimited), 10, "\(kind)")
+            XCTAssertEqual(gold(Self.unlimited), 7, "\(kind) floats one ∞")
+            // The five-hour value no longer shows anywhere.
+            var other = Self.unlimited
+            other.session = 60
+            XCTAssertEqual(PixelPals.pixels(kind, mood: other), PixelPals.pixels(kind, mood: Self.unlimited), "\(kind)")
         }
     }
 
@@ -943,5 +947,97 @@ final class NoSessionLimitTests: XCTestCase {
         let mood = PalMood(snapshot: snapshot, freshness: .live, now: now, activity: 0)
         XCTAssertTrue(mood.sleeping)
         XCTAssertFalse(mood.unlimited)
+    }
+}
+
+final class RunnerTests: XCTestCase {
+    private let moves: [RunnerPose.Move] = [.sit, .loaf, .sleep, .walk, .run, .stretch]
+    private var utc: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        return calendar
+    }
+
+    func testEveryAnimalStaysInsideItsBoxInEveryPose() {
+        for kind in RunnerKind.allCases {
+            for move in moves {
+                for step in 0..<RunnerPose.steps(move) {
+                    let parts = Runners.parts(kind, RunnerPose(move: move, step: step), earTwitch: true)
+                    let box = (parts.near + parts.far).reduce(CGRect.null) { $0.union($1.boundingBoxOfPath) }
+                    XCTAssertGreaterThanOrEqual(box.minX, 0, "\(kind) \(move) \(step)")
+                    XCTAssertLessThanOrEqual(box.maxX, Runners.width, "\(kind) \(move) \(step)")
+                    XCTAssertGreaterThanOrEqual(box.minY, -1, "\(kind) \(move) \(step)")
+                    XCTAssertLessThanOrEqual(box.maxY, 20.6, "\(kind) \(move) \(step) stands on the ground")
+                }
+            }
+        }
+    }
+
+    /// What makes it read as a cat: the back arches and the hind feet land
+    /// ahead of the front ones (Muybridge, plate 720).
+    func testGallopStretchesAndGathers() throws {
+        let poses = (0..<8).map { Runners.skeleton(RunnerPose(move: .run, step: $0)) }
+        let reach = try poses.map { try XCTUnwrap($0.front[0]).x - XCTUnwrap($0.hind[0]).x }
+        XCTAssertGreaterThan(reach[0], 20, "stretched")
+        XCTAssertLessThan(try XCTUnwrap(reach.min()), 0, "hind feet pass the front ones")
+        XCTAssertGreaterThan(poses[3].arch, poses[0].arch + 2)
+        XCTAssertTrue(poses.contains { pose in (pose.front + pose.hind).compactMap { $0 }.allSatisfy { $0.y < Runners.ground } }, "all feet leave the ground")
+    }
+
+    private func actors(_ a: PalMood, _ b: PalMood) -> [RunnerStage.Actor] {
+        [.init(provider: .claude, kind: .cat, mood: a, stale: false), .init(provider: .codex, kind: .puppy, mood: b, stale: false)]
+    }
+
+    func testPicturesChangeOnlyOnTheClock() {
+        let start = Date(timeIntervalSinceReferenceDate: 820_000_000.02)
+        var stage = RunnerStage(now: start) { $0.upperBound }
+        stage.update(actors(PalMood(session: 50, weekly: 50, activity: 2), PalMood(session: 50, weekly: 50)), now: start)
+        XCTAssertEqual(stage.picture(at: start), stage.picture(at: start.addingTimeInterval(0.05)))
+        XCTAssertNotEqual(stage.picture(at: start), stage.picture(at: start.addingTimeInterval(0.1)))
+        XCTAssertEqual(stage.tickInterval, 0.1, accuracy: 0.001)
+        XCTAssertEqual(stage.picture(at: start).figures.map(\.pose.move), [.run, stage.picture(at: start).figures[1].pose.move])
+
+        stage.still = true
+        XCTAssertEqual(stage.picture(at: start), stage.picture(at: start.addingTimeInterval(7)))
+    }
+
+    func testScenesFollowWhatHappens() {
+        let now = Date(timeIntervalSinceReferenceDate: 820_000_000)
+        func scene(_ before: PalMood, _ after: PalMood) -> RunnerScene? {
+            var stage = RunnerStage(now: now) { $0.upperBound }
+            stage.update(actors(before, PalMood(session: 50, weekly: 50)), now: now)
+            stage.update(actors(after, PalMood(session: 50, weekly: 50)), now: now)
+            return stage.scene?.kind
+        }
+        XCTAssertEqual(scene(PalMood(session: 12, weekly: 50), PalMood(session: 100, weekly: 50)), .refill)
+        XCTAssertNil(scene(PalMood(session: 95, weekly: 50), PalMood(session: 100, weekly: 50)))
+        XCTAssertEqual(scene(PalMood(session: 0, weekly: 50, sleeping: true), PalMood(session: 100, weekly: 50)), .refill, "used up, then full again")
+        XCTAssertEqual(scene(PalMood(session: 0, weekly: 0, sleeping: true), PalMood(session: 60, weekly: 50)), .wake)
+        XCTAssertEqual(scene(PalMood(session: 50, weekly: 50, activity: 2), PalMood(session: 50, weekly: 50)), .stretch)
+
+        var stage = RunnerStage(now: now) { $0.upperBound }
+        stage.update(actors(PalMood(session: 0, weekly: 0, sleeping: true), PalMood(session: 50, weekly: 50)), now: now)
+        stage.play(.pet, actor: 0, now: now)
+        XCTAssertNil(stage.scene, "sleeping animals are left alone")
+        stage.play(.pet, actor: 1, now: now)
+        XCTAssertEqual(stage.scene?.kind, .pet)
+        stage.advance(to: now.addingTimeInterval(RunnerScene.pet.duration), calendar: utc)
+        XCTAssertNil(stage.scene)
+    }
+
+    func testDaysAndHours() throws {
+        func date(_ text: String) throws -> Date { try XCTUnwrap(ISO8601.parse(text)) }
+        XCTAssertEqual(RunnerCostume.current(at: try date("2026-12-25T12:00:00Z"), calendar: utc), .santa)
+        XCTAssertEqual(RunnerCostume.current(at: try date("2026-12-27T12:00:00Z"), calendar: utc), .none)
+        XCTAssertEqual(RunnerCostume.current(at: try date("2026-12-30T03:00:00Z"), calendar: utc), .nightcap)
+
+        for (day, expected) in [("2027-01-01T12:00:00Z", true), ("2027-01-02T12:00:00Z", false)] {
+            let now = try date(day)
+            var stage = RunnerStage(now: now) { $0.lowerBound + ($0.upperBound - $0.lowerBound) * 0.5 }
+            stage.update(actors(PalMood(session: 50, weekly: 50), PalMood(session: 50, weekly: 50)), now: now)
+            stage.advance(to: now.addingTimeInterval(31), calendar: utc)
+            XCTAssertEqual(stage.scene?.kind == .fireworks, expected, day)
+            XCTAssertNotNil(stage.scene)
+        }
     }
 }
