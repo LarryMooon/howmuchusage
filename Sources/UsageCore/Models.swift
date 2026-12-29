@@ -161,6 +161,10 @@ public struct UsageSnapshot: Codable, Equatable, Sendable {
     /// time: a one-time reset, a plan change. Optional so values saved by
     /// older versions still decode. See `merged`.
     public var earlyResets: [UsageWindow]?
+    /// The account query listed a weekly limit and no five-hour one. Passive
+    /// sources leave out windows for other reasons, so only an account query
+    /// sets this. Optional for the same reason as `earlyResets`.
+    var sessionLimitAbsent: Bool?
 
     public init(
         provider: Provider,
@@ -180,6 +184,14 @@ public struct UsageSnapshot: Codable, Equatable, Sendable {
         self.observedAt = observedAt
         self.notes = notes
         self.credits = credits
+        if source.isActiveAccountQuery { sessionLimitAbsent = weekly != nil && session == nil }
+    }
+
+    /// The plan has no five-hour limit, only a weekly one (Claude Ultra,
+    /// Codex Pro). Read from what the server lists rather than the plan name,
+    /// which both services change more often.
+    public var hasNoSessionLimit: Bool {
+        sessionLimitAbsent == true && weekly != nil && session == nil
     }
 
     public func window(_ kind: WindowKind) -> UsageWindow? {
@@ -249,6 +261,7 @@ public struct UsageSnapshot: Codable, Equatable, Sendable {
         if merged.credits.isEmpty { merged.credits = incoming.credits.isEmpty ? previous.credits : incoming.credits }
 
         if !merged.source.isActiveAccountQuery, previous.provider == incoming.provider {
+            merged.sessionLimitAbsent = previous.sessionLimitAbsent
             // Only the snapshot on screen can hold more than the winner does.
             let kinds = Set(merged.windows.map(\.kind))
             merged.windows += previous.windows.filter { !kinds.contains($0.kind) }

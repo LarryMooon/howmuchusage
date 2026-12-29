@@ -708,7 +708,22 @@ final class PixelPalsTests: XCTestCase {
         PalMood(session: 0, weekly: 0, waiting: true),
         PalMood(session: 100, weekly: 100, activity: 2, frame: 3),
         PalMood(session: 64, weekly: 87, activity: 1, frame: 1, blinking: true),
+        PixelPalsTests.unlimited,
     ]
+
+    private static var unlimited: PalMood {
+        var mood = PalMood(session: 100, weekly: 42, activity: 2, frame: 3)
+        mood.unlimited = true
+        return mood
+    }
+
+    func testNoSessionLimitGetsACrownAndAGoldGauge() {
+        for kind in PalKind.allCases {
+            let gold = { (mood: PalMood) in PixelPals.pixels(kind, mood: mood).filter { $0.ink == .gold }.count }
+            XCTAssertEqual(gold(PalMood(session: 100, weekly: 42)), 0, "\(kind)")
+            XCTAssertGreaterThan(gold(Self.unlimited), 10, "\(kind)")
+        }
+    }
 
     func testEverySkinStaysInsideItsGridInEveryState() {
         for kind in PalKind.allCases {
@@ -800,11 +815,13 @@ final class PixelPalsTests: XCTestCase {
                           "the stride follows the scene clock")
     }
 
+    /// From a passive source: an account query with the week alone means the
+    /// plan has no five-hour limit (see NoSessionLimitTests).
     func testSingleWindowKeepsOtherSlotEmpty() {
         let now = Date()
         for kind in [WindowKind.session, .weekly, .other("30d")] {
             let window = UsageWindow(kind: kind, usedPercent: 37, resetsAt: nil, durationMinutes: kind == .other("30d") ? 43_200 : nil)
-            let snapshot = UsageSnapshot(provider: .codex, windows: [window], source: .codexAppServer, observedAt: now)
+            let snapshot = UsageSnapshot(provider: .codex, windows: [window], source: .codexSessionLog, observedAt: now)
             let mood = PalMood(snapshot: snapshot, freshness: .live, now: now, activity: 1)
             XCTAssertEqual(mood.session, kind == .weekly ? nil : 63)
             XCTAssertEqual(mood.weekly, kind == .weekly ? 63 : nil)
@@ -852,5 +869,79 @@ final class ClaudePromotionTests: XCTestCase {
             XCTAssertEqual(end(type: "claude_max", now: ISO8601.parse(time)) != nil, applies, time)
         }
         XCTAssertNil(ClaudePromotion.doubleUsageEnd(profile: Data("[]".utf8), now: during))
+    }
+}
+
+final class NoSessionLimitTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_798_570_000)
+
+    private func claude(_ limits: String) throws -> UsageSnapshot {
+        try ClaudeOAuthUsageParser.snapshot(from: Data(#"{"five_hour":null,"limits":[\#(limits)]}"#.utf8), planName: "Max", observedAt: now)
+    }
+
+    private let week = #"{"kind":"weekly_all","percent":28,"resets_at":"2026-12-31T14:00:00+00:00"}"#
+    private let fiveHours = #"{"kind":"session","percent":10,"resets_at":"2026-12-29T22:00:00+00:00"}"#
+
+    func testWeeklyOnlyAccountShowsMax() throws {
+        let snapshot = try claude(week)
+        XCTAssertTrue(snapshot.hasNoSessionLimit)
+        let lines = UsageDisplay.headlineLines(for: snapshot, freshness: .live, now: now)
+        XCTAssertEqual(lines.map(\.label), ["5h", "1w"])
+        XCTAssertEqual(lines.map(\.percentText), ["MAX", "72%"])
+        XCTAssertEqual(lines.first?.detailText, "no limit")
+
+        let mood = PalMood(snapshot: snapshot, freshness: .live, now: now, activity: 0)
+        XCTAssertTrue(mood.unlimited)
+        XCTAssertFalse(mood.waiting)
+        XCTAssertEqual(mood.weekly, 72)
+        // Saved and restored across a relaunch.
+        let restored = try JSONDecoder().decode(UsageSnapshot.self, from: JSONEncoder().encode(snapshot))
+        XCTAssertTrue(restored.hasNoSessionLimit)
+    }
+
+    func testAnAccountWithBothLimitsIsUnchanged() throws {
+        let snapshot = try claude(fiveHours + "," + week)
+        XCTAssertFalse(snapshot.hasNoSessionLimit)
+        XCTAssertEqual(UsageDisplay.headlineLines(for: snapshot, freshness: .live, now: now).map(\.percentText), ["90%", "72%"])
+    }
+
+    func testCodexFollowsTheSameRule() throws {
+        func codex(_ json: String) throws -> UsageSnapshot {
+            CodexUsageMapper.snapshot(from: try JSONDecoder().decode(CodexRateLimitSnapshotDTO.self, from: Data(json.utf8)), account: nil, observedAt: now)
+        }
+        let pro = try codex(#"{"planType":"pro","primary":{"usedPercent":16,"windowDurationMins":10080,"resetsAt":1799145905}}"#)
+        XCTAssertEqual(UsageDisplay.headlineLines(for: pro, freshness: .live, now: now).map(\.percentText), ["MAX", "84%"])
+        let free = try codex(#"{"planType":"free","primary":{"usedPercent":16,"windowDurationMins":43200,"resetsAt":1799145905}}"#)
+        XCTAssertFalse(free.hasNoSessionLimit, "a single 30-day window is not the same thing")
+        XCTAssertEqual(UsageDisplay.headlineLines(for: free, freshness: .live, now: now).count, 1)
+    }
+
+    func testOnlyAnAccountQueryCanTell() throws {
+        func statusline(_ windows: [UsageWindow]) -> UsageSnapshot {
+            UsageSnapshot(provider: .claude, windows: windows, source: .claudeStatusline, observedAt: now.addingTimeInterval(60))
+        }
+        let resets = ISO8601.parse("2026-12-31T14:00:00Z")
+        let weekly = UsageWindow(kind: .weekly, usedPercent: 29, resetsAt: resets, durationMinutes: 10_080)
+        // Claude Code's statusline sometimes carries the week alone.
+        XCTAssertFalse(statusline([weekly]).hasNoSessionLimit)
+        let both = UsageSnapshot.merged(previous: try claude(fiveHours + "," + week), incoming: statusline([weekly]))
+        XCTAssertFalse(both.hasNoSessionLimit)
+        XCTAssertEqual(both.session?.usedPercent, 10)
+        // Known from the account, it survives a newer statusline value.
+        let kept = UsageSnapshot.merged(previous: try claude(week), incoming: statusline([weekly]))
+        XCTAssertEqual(kept.source, .claudeStatusline)
+        XCTAssertTrue(kept.hasNoSessionLimit)
+        // Back on a plan with a five-hour limit.
+        var later = try claude(fiveHours + "," + week)
+        later.observedAt = now.addingTimeInterval(120)
+        XCTAssertFalse(UsageSnapshot.merged(previous: kept, incoming: later).hasNoSessionLimit)
+    }
+
+    func testUsedUpWeekStillPauses() throws {
+        let snapshot = try claude(week.replacingOccurrences(of: "28", with: "100"))
+        XCTAssertTrue(UsageDisplay.headlineLines(for: snapshot, freshness: .live, now: now)[0].isPaused)
+        let mood = PalMood(snapshot: snapshot, freshness: .live, now: now, activity: 0)
+        XCTAssertTrue(mood.sleeping)
+        XCTAssertFalse(mood.unlimited)
     }
 }

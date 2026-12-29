@@ -305,7 +305,7 @@ final class StatusItemController: NSObject {
         return PalMood.slots(snapshot, freshness: freshness, now: store.now).map { row in
             guard let line = row else { return .init(text: "", level: .stale) }
             if line.isPaused { return .init(text: "Ⅱ", level: .critical) }
-            return .init(text: line.remainingPercent.map { "\($0)%" } ?? "--", level: line.level)
+            return .init(text: line.percentText, level: line.level)
         }
     }
 
@@ -515,7 +515,8 @@ final class UsageStatusView: NSView {
         drawText(line.displayLabel, rect: NSRect(x: originX + 1, y: textY, width: 22, height: 8.5),
                  fontSize: 7.2, weight: .semibold, color: textColor, alignment: .left)
         drawBar(rect: NSRect(x: originX + 25, y: barY, width: 30, height: barHeight),
-                remaining: line.remainingPercent ?? 0, color: Self.color(for: line.level))
+                remaining: line.remainingPercent ?? 0,
+                color: line.isUnlimited && !isStale ? UsageColors.gold : Self.color(for: line.level))
         drawText(line.percentText, rect: NSRect(x: originX + 58, y: textY, width: 25, height: 8.5),
                  fontSize: 7.2, weight: .semibold, color: textColor, alignment: .right)
     }

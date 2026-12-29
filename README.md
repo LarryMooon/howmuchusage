@@ -59,7 +59,9 @@ existing copy and check the release source.
 
 - **Menu bar**: two rows per service, `5h` session and `1w` weekly, with the
   percent left and a thin battery bar. `CL` = Claude, `CX` = Codex. A plan
-  without those windows shows the one it has instead (Codex Free: `30d`).
+  without those windows shows the one it has instead (Codex Free: `30d`). A
+  plan with a weekly limit only shows `MAX` for the five hours, and its pal
+  wears a crown.
 - **Popover**, per service: plan, freshness and source, reset times, and
   - Claude per-model weekly caps (for example *Weekly · Fable*),
   - Claude cloud session credits (`$235.28 of $250 left · expires in …`),

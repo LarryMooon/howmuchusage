@@ -13,7 +13,15 @@ enum PalSheet {
         ("week used up", PalMood(session: 0, weekly: 0, sleeping: true), PalMood(session: 64, weekly: 87)),
         ("waiting", PalMood(session: 0, weekly: 0, waiting: true), PalMood(session: 64, weekly: 87)),
         ("busy", PalMood(session: 78, weekly: 42, activity: 2, frame: 1), PalMood(session: 64, weekly: 87, activity: 1, frame: 2)),
+        ("no 5h limit", unlimited(weekly: 72), unlimited(weekly: 45, frame: 4)),
+        ("no 5h limit, week low", unlimited(weekly: 8), unlimited(weekly: 100, frame: 2)),
     ]
+
+    private static func unlimited(weekly: Int, frame: Int = 0) -> PalMood {
+        var mood = PalMood(session: 100, weekly: weekly, frame: frame)
+        mood.unlimited = true
+        return mood
+    }
 
     static func write(to url: URL) throws {
         let kinds = PalKind.allCases

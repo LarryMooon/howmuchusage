@@ -1,5 +1,10 @@
 # Howmuchusage Release Notes
 
+## 2.7.0
+
+- Plans without a five-hour limit (Claude's 20x plan, Codex Pro) show "MAX" in its place instead of a blank, in the menu bar and the popover.
+- Pixel pals on such a plan wear a small crown, and their upper gauge turns to shining gold. This follows what the service reports for the account, so it changes by itself with the plan.
+
 ## 2.6.0
 
 - Claude's Fable limit shows in the popover right away, under the weekly limit, without opening the details.
