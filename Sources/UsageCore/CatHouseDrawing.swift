@@ -45,7 +45,7 @@ extension CatHouse {
 
     /// Everybody sleeps and nothing rolls: half the frames will do.
     public var isQuiet: Bool {
-        laser == nil && props.isEmpty && abs(yarn.v) < 0.5 && abs(pom.v) < 0.5 && mouse.lift == 0
+        laser == nil && props.isEmpty && yarn.lift == 0 && abs(yarn.v) < 0.5 && abs(pom.v) < 0.5 && mouse.lift == 0
             && cats.allSatisfy { $0.asleep && $0.blend >= 1 && $0.emote == nil && $0.nook == nil }
     }
 
@@ -113,11 +113,13 @@ extension CatHouse {
             c.move(to: CGPoint(x: 262, y: 65.6)); c.addQuadCurve(to: CGPoint(x: 262 + swing, y: 80), control: CGPoint(x: 262 + swing * 0.2, y: 73)); c.strokePath()
             c.setFillColor(theme.tone(line ? 0.55 : 0.5)); c.fillEllipse(in: CGRect(x: 259.2 + swing, y: 79.4, width: 5.6, height: 5.6))
         }
-        put(181, "yarn end", .yarnEnd, CGRect(x: 0, y: 1, width: 24, height: 8), at: move(yarn.x, 180)) { c in
+        // In the arms of a cat it lies on top of it.
+        let held = cats.first { $0.act == .hug }.map { $0.depth + 0.01 }
+        put(held ?? 181, "yarn end", .yarnEnd, CGRect(x: 0, y: 1, width: 24, height: 8), at: move(yarn.x, 180 - yarn.lift).scaledBy(x: abs(yarn.end) < 0.05 ? 0.05 : yarn.end, y: 1)) { c in
             c.setLineCap(.round); c.setLineWidth(0.8); c.setStrokeColor(theme.tone(line ? 0.4 : 0.36))
             c.move(to: CGPoint(x: 3, y: 3.4)); c.addQuadCurve(to: CGPoint(x: 21, y: 3), control: CGPoint(x: 14, y: 8)); c.strokePath()
         }
-        put(181.01, "yarn", .yarn, CGRect(x: -6, y: -6, width: 12, height: 12), at: move(yarn.x, 180).rotated(by: yarn.angle)) { c in
+        put((held ?? 181) + 0.01, "yarn", .yarn, CGRect(x: -6, y: -6, width: 12, height: 12), at: move(yarn.x, 180 - yarn.lift).rotated(by: yarn.angle)) { c in
             let ball = CGRect(x: -4.6, y: -4.6, width: 9.2, height: 9.2)
             c.setFillColor(theme.tone(line ? 0 : 0.42)); c.fillEllipse(in: ball)
             c.setStrokeColor(theme.tone(line ? 0.4 : 0.2)); c.setLineCap(.round)
@@ -300,6 +302,7 @@ extension CatHouse {
         switch act {
         case .walk: return 24
         case .run, .leap: return 20
+        case .hug: return 30
         case .shake, .scratchEar, .crouch: return 10
         default: return 16
         }

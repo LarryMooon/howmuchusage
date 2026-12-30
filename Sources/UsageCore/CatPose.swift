@@ -6,6 +6,8 @@ public enum CatAct: String, CaseIterable, Sendable {
     case sit, loaf, sleep, walk, run, leap
     case stretch, crouch, bat, groom, knead, belly, sploot
     case reach, eat, yawn, scratchEar, shake, tumble
+    /// A ball on the floor: hitting it, and hugging it on the back.
+    case swat, hug
 }
 
 /// A pose as plain numbers, so any two can be blended: hip, chest, back,
@@ -65,6 +67,8 @@ struct CatPose: Equatable {
         case .scratchEar: return 0.17
         case .shake: return 0.22
         case .tumble: return 0.7
+        case .swat: return 0.56
+        case .hug: return 1.5
         case .walk, .run, .leap: return 1
         }
     }
@@ -162,6 +166,21 @@ struct CatPose: Equatable {
         case .shake:
             s = seated()
             s.tilt = w * 0.3; s.head.x += w * 0.5; s.ears = abs(w) * 0.6
+        case .swat:
+            // Low in front, one paw drawn back and then down on the ball at 0.25.
+            let hit = max(0, w), back = max(0, -w)
+            s.hip = p(13.4 + hit * 0.4, 12); s.hipR = 4.1; s.chest = p(21 + hit * 0.7, 14.2); s.chestR = 3.6; s.arch = 0.4
+            s.head = p(26.6 + hit * 0.8 - back * 0.5, 11.8 + hit * 0.6 - back * 0.5); s.tilt = 0.2; s.ears = 0.12
+            s.front = [p(27.2 + hit * 5.2 - back * 0.6, 17.6 - back * 4.2 - hit * 0.3), p(23, ground)]
+            s.hind = [p(12.2, ground), p(15, ground)]
+            s.tailRoot = p(10, 10.8); s.tailBend = p(6.2, 9.4); s.tailTip = p(5.4 + w * 1.1, 3.8)
+        case .hug:
+            // On its back, front paws around the ball, kicking it with the hind legs.
+            let burst = u < 0.62 ? sin(u / 0.62 * .pi).squareRoot() : 0, kick = sin(u * turn * 5) * burst
+            s.hip = p(13.4, 15.6); s.hipR = 4.5; s.chest = p(20.6, 15.9); s.chestR = 4.2; s.arch = -0.6; s.bun = true
+            s.head = p(26.4, 14.6 - burst * 0.5); s.tilt = 0.5 + burst * 0.06; s.ears = 0.15 + burst * 0.2
+            s.front = [p(21.8, 7.6 + kick * 0.2), p(23, 9.6)]; s.hind = [p(14 - kick * 1.3, 8.4 + kick * 1.7), p(15.2 + kick * 0.6, 9.4 - kick * 1.7)]
+            s.tailRoot = p(9.6, 17.6); s.tailBend = p(6, 19.6); s.tailTip = p(3.4, 17 + sin(u * turn * 2) * 1.4)
         case .tumble:
             // On top in a play fight.
             s.hip = p(13.2, 10.8 - abs(w) * 0.8); s.chest = p(21, 12.6 + w * 0.5); s.arch = 1.6

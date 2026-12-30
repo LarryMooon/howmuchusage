@@ -1149,6 +1149,46 @@ final class CatHouseTests: XCTestCase {
         }
     }
 
+    /// A cat that cannot decide flickers between two acts. It did for minutes
+    /// next to a ball that rolled slowly.
+    func testCatsDoNotDither() {
+        for seed in 1...4 as ClosedRange<UInt64> {
+            var house = CatHouse(seed: seed), changes: [String: [Int]] = [:], last: [String: CatAct] = [:], dithered: [String: Int] = [:]
+            house.settle([session("a", kittens: 3), session("b"), session("c", .codex), session("d", .codex), session("e", .codex, .waiting)], kinds: kinds)
+            for tick in 0..<6_000 {
+                house.advance(by: 0.05)
+                for cat in house.cats {
+                    if last[cat.id] != cat.act { last[cat.id] = cat.act; changes[cat.id, default: []].append(tick) }
+                    if changes[cat.id, default: []].filter({ tick - $0 < 20 }).count > 5 { dithered[cat.id, default: 0] += 1 }
+                }
+            }
+            for (id, ticks) in dithered { XCTAssertLessThan(ticks, 20, "seed \(seed): \(id) dithered for \(Double(ticks) / 20) s of 300") }
+        }
+    }
+
+    /// The ball: every round ends, it stays in its room and comes down again.
+    func testPlayingWithTheBallEnds() throws {
+        for seed in 1...6 as ClosedRange<UInt64> {
+            for start in [30, 120, 225] as [CGFloat] {
+                var house = CatHouse(seed: seed)
+                house.settle([session("a")], kinds: [.claude: .cat])
+                let i = try XCTUnwrap(house.cats.firstIndex { $0.id == "a" })
+                house.cats[i].x = 150; house.cats[i].y = 170; house.cats[i].layer = nil; house.cats[i].place = nil; house.cats[i].lift = 0; house.cats[i].rotation = 0
+                house.cats[i].script = [.yarn(4, .near)]; house.cats[i].elapsed = 0; house.yarn = (start, 0, 0, 0, 1)
+                var ended: Int?, hugged = false
+                for tick in 0..<1200 {
+                    house.advance(by: 0.05)
+                    XCTAssertTrue((10...250).contains(house.yarn.x), "\(house.yarn.x)")
+                    hugged = hugged || house.cats[i].act == .hug
+                    if case .yarn? = house.cats[i].script.first {} else { ended = tick; break }
+                }
+                XCTAssertNotNil(ended, "seed \(seed), ball at \(start)"); XCTAssertTrue(hugged)
+                for _ in 0..<40 { house.advance(by: 0.05) }
+                XCTAssertEqual(house.yarn.lift, 0)
+            }
+        }
+    }
+
     func testAKittenMissedByOneLookComesBack() throws {
         for wait in [2, 20, 40, 60, 75, 90] {
             var house = CatHouse(seed: 5)

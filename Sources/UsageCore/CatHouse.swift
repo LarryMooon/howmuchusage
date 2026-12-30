@@ -55,6 +55,8 @@ public struct CatHouse {
 
     // MARK: Cats
 
+    enum Play { case near, wiggle, pounce, swat, hug }
+
     indirect enum Step {
         case go(CGPoint, CGFloat)
         case hop(Stop, CGFloat)
@@ -62,7 +64,8 @@ public struct CatHouse {
         case arrive(Place?)
         case spin(CGFloat)
         case meet(String)
-        case yarn(Int)
+        /// Playing with the ball: how many more times, and what now.
+        case yarn(Int, Play)
         case mount
         case dismount
         /// Comes in with something, to this point.
@@ -110,6 +113,7 @@ public struct CatHouse {
         var originLift: CGFloat = 0
         var originLayer: CGFloat?
         var spun: CGFloat = 0
+        var hits = 0
 
         var riding = false
         /// Busy with something that outranks following the mother.
@@ -126,7 +130,7 @@ public struct CatHouse {
         /// Its present step moves it through the air.
         var isAirborne: Bool {
             switch script.first {
-            case .hop?, .ride?, .mount?, .dismount?: return true
+            case .hop?, .ride?, .mount?, .dismount?, .yarn(_, .pounce)?: return true
             default: return false
             }
         }
@@ -154,9 +158,13 @@ public struct CatHouse {
     var deck: [Entrance] = []
     private(set) var time: CGFloat = 0
     private var rng: SplitMix
-    var yarn: (x: CGFloat, v: CGFloat, angle: CGFloat) = (86, 0, 0)
+    /// The ball: where, how fast, how far turned, how high, and on which side
+    /// its loose end lies (it trails behind).
+    var yarn: (x: CGFloat, v: CGFloat, angle: CGFloat, lift: CGFloat, end: CGFloat) = (86, 0, 0, 0, 1)
+    /// The ball stays on the open floor, in front of nothing.
+    private static let yarnRoom: ClosedRange<CGFloat> = 22...234
     var pom: (x: CGFloat, v: CGFloat) = (0, 0)
-    var mouse: (x: CGFloat, v: CGFloat, lift: CGFloat) = (246, 0, 0)
+    var mouse: (x: CGFloat, v: CGFloat, lift: CGFloat, rise: CGFloat) = (246, 0, 0, 0)
     public private(set) var laser: (point: CGPoint, left: CGFloat)?
     /// Someone pulled the lamp's cord: on by day, off in the evening.
     public private(set) var lampPulled = false
@@ -448,7 +456,7 @@ public struct CatHouse {
             let lane = random(158, 164), first: CGFloat = cat.x < 160 ? 296 : 24
             return down + [.act(.crouch, 0.8, first > 160), .go(floor(first, lane), Self.dash), .go(floor(320 - first, lane + 3), Self.dash),
                            .go(open(i, 80...230, 160...178), Self.dash), .act(.sploot, random(2.4, 4), nil)]
-        case 7, 8: return down + [.yarn(Int(random(2, 4.99))), .act(.shake, 0.5, nil)]
+        case 7, 8: return down + [.yarn(Int(random(2, 4.99)), .near), .act(.shake, 0.5, nil)]
         case 9:
             let from = mouse.x > 160 ? mouse.x - 44 : mouse.x + 44
             return down + [.go(floor(from, 183), Self.trot), .act(.crouch, 1.1, mouse.x > from), .hop(Stop(at: floor(mouse.x - (mouse.x > from ? 13 : -13), 184), layer: nil), 11), .act(.bat, 1.8, mouse.x > from)]
@@ -617,17 +625,24 @@ public struct CatHouse {
     }
 
     private mutating func moveToys(_ dt: CGFloat) {
-        yarn.x += yarn.v * dt; yarn.angle += yarn.v * dt / 4.6; yarn.v *= exp(-dt * 1.5)
-        if yarn.x < 14 || yarn.x > 306 { yarn.x = min(306, max(14, yarn.x)); yarn.v *= -0.6 }
+        yarn.x += yarn.v * dt; yarn.angle += yarn.v * dt / 4.6
+        // Wool rolls out and stops; it does not creep on.
+        yarn.v *= exp(-dt * 1.7); yarn.v = abs(yarn.v) < dt * 22 ? 0 : yarn.v - (yarn.v > 0 ? dt : -dt) * 22
+        if !Self.yarnRoom.contains(yarn.x) { yarn.x = min(Self.yarnRoom.upperBound, max(Self.yarnRoom.lowerBound, yarn.x)); yarn.v *= -0.6 }
+        if abs(yarn.v) > 8 { yarn.end += min(dt * 7, max(-dt * 7, (yarn.v > 0 ? -1 : 1) - yarn.end)) }
+        if yarn.lift > 0, !cats.contains(where: { $0.act == .hug }) { yarn.lift = max(0, yarn.lift - dt * 70) }
         // A runner sends it rolling.
-        for cat in cats where cat.speed > 60 && cat.layer == nil && abs(cat.y - 178) < 14 && abs(cat.x - yarn.x) < 9 && abs(yarn.v) < 40 { yarn.v = (cat.right ? 1 : -1) * 90 }
-        mouse.x += mouse.v * dt; mouse.v *= exp(-dt * 3); mouse.x = min(300, max(20, mouse.x)); mouse.lift = max(0, abs(mouse.v) * 0.03 * abs(sin(time * 14)))
+        for cat in cats where cat.speed > 60 && cat.layer == nil && yarn.lift == 0 && abs(cat.y - 178) < 14 && abs(cat.x - yarn.x) < 9 && abs(yarn.v) < 40 { yarn.v = (cat.right ? 1 : -1) * 90 }
+        mouse.x += mouse.v * dt; mouse.v *= exp(-dt * 3); mouse.x = min(300, max(20, mouse.x))
+        // Knocked into the air it comes down once and hops a little.
+        mouse.rise -= dt * 150; mouse.lift += mouse.rise * dt
+        if mouse.lift <= 0 { mouse.lift = 0; mouse.rise = mouse.rise < -16 ? -mouse.rise * 0.4 : 0 }
         pom.v += (-pom.x * 46 - pom.v * 1.6) * dt; pom.x += pom.v * dt
         for cat in cats where cat.act == .bat {
             let hit = sin(cat.u * 2 * .pi) > 0.96, way: CGFloat = cat.right ? 1 : -1
             guard hit else { continue }
             if cat.layer == 89 { pom.v = way * 52 }
-            if cat.layer == nil, abs(cat.x + way * 13 - mouse.x) < 10, cat.y > 176 { mouse.v = way * 90 }
+            if cat.layer == nil, abs(cat.x + way * 13 - mouse.x) < 10, cat.y > 176, mouse.lift == 0 { mouse.v = way * 90; mouse.rise = 34 }
         }
     }
 
@@ -700,18 +715,7 @@ public struct CatHouse {
         case .meet:
             cats[i].speed = 0; set(i, .sit); cats[i].u += dt / CatPose.period(.sit)
             if elapsed > 7 { cats[i].script = [] }
-        case .yarn(let rounds):
-            let side: CGFloat = cats[i].x < yarn.x ? -1 : 1
-            if abs(yarn.x - cats[i].x) > 17 || abs(cats[i].y - 180) > 3 {
-                _ = travel(i, to: CGPoint(x: min(304, max(16, yarn.x + side * 14)), y: 180), 74, dt); cats[i].elapsed = 0
-            } else {
-                cats[i].speed = 0; cats[i].right = side < 0; set(i, .bat); cats[i].u += dt / CatPose.period(.bat)
-                if elapsed > 0.42 {
-                    let toWall = side < 0 ? 306 - yarn.x : yarn.x - 14
-                    yarn.v = (toWall < 40 ? side : -side) * random(80, 130)
-                    if rounds > 1 { cats[i].script[0] = .yarn(rounds - 1); cats[i].elapsed = 0 } else { next(i) }
-                }
-            }
+        case .yarn(let rounds, let play): self.play(i, rounds, play, dt)
         case .mount, .dismount: next(i)
         case .ride(let ride, let target): self.ride(i, ride, to: target, dt)
         case .vanish:
@@ -727,6 +731,59 @@ public struct CatHouse {
         guard cat.layer == nil, cat.y < Self.floorTop, !cat.isAirborne, !cat.riding, !cat.isArriving else { return }
         cats[i].script.insert(.hop(Stop(at: CGPoint(x: min(300, max(20, cat.x)), y: 150), layer: nil), 10), at: 0)
         cats[i].elapsed = 0; cats[i].free = cat.isKitten
+    }
+
+    // MARK: - The ball
+
+    /// Creep up, wiggle, pounce, hit it, run after it; in the end hug it and
+    /// kick. Every part lasts a while, so slow rolling cannot make it dither.
+    private mutating func play(_ i: Int, _ rounds: Int, _ now: Play, _ dt: CGFloat) {
+        let way: CGFloat = yarn.x >= cats[i].x ? 1 : -1, gap = abs(yarn.x - cats[i].x), elapsed = cats[i].elapsed, size = cats[i].size / 1.24
+        func change(_ rounds: Int, _ play: Play) { cats[i].script[0] = .yarn(rounds, play); cats[i].elapsed = 0 }
+        // Paws and ball on the same line of the floor.
+        let floor: CGFloat = 184, arm = 20 * size
+        switch now {
+        case .near:
+            let rolling = abs(yarn.v) > 45
+            if !rolling, gap < arm + 24, abs(cats[i].y - floor) < 1.5 { cats[i].speed = 0; return change(rounds, .wiggle) }
+            // Close enough already: only onto the same line of the floor.
+            let x = !rolling && gap < arm + 24 ? cats[i].x : min(300, max(20, yarn.x - way * (arm + 16)))
+            _ = travel(i, to: CGPoint(x: x, y: floor), rolling || gap > 80 ? 92 : 40, dt)
+        case .wiggle:
+            cats[i].speed = 0; cats[i].right = way > 0
+            set(i, .crouch); cats[i].u += dt / CatPose.period(.crouch)
+            if gap > arm + 44 { change(rounds, .near) } else if elapsed > 0.55, abs(yarn.v) < 12 { change(rounds, .pounce) }
+        case .pounce:
+            if elapsed <= dt { cats[i].origin = CGPoint(x: cats[i].x, y: cats[i].y); yarn.v = 0 }
+            let k = min(1, elapsed / 0.26), end = yarn.x - (cats[i].right ? 1 : -1) * arm
+            cats[i].x = cats[i].origin.x + (end - cats[i].origin.x) * k; cats[i].lift = 26 * k * (1 - k)
+            set(i, .leap); cats[i].u = 0.9 + k * 0.55
+            if k >= 1 { cats[i].lift = 0; if rounds > 1 { change(rounds, .swat) } else { change(rounds, .hug) } }
+        case .swat:
+            if elapsed <= dt { cats[i].hits = 0 }
+            set(i, .swat); if elapsed <= dt { cats[i].u = 0.62 }
+            cats[i].u += dt / CatPose.period(.swat)
+            // The paw is down at 0.25.
+            if cats[i].hits == 0, cats[i].u >= 1.24 {
+                cats[i].hits = 1
+                let forward: CGFloat = cats[i].right ? 1 : -1, room = forward > 0 ? Self.yarnRoom.upperBound - yarn.x : yarn.x - Self.yarnRoom.lowerBound
+                // At the wall it is hooked and sent back past the cat.
+                yarn.v = (room < 46 ? -forward : forward) * random(105, 160)
+            }
+            if cats[i].u >= 1.62 { change(rounds - 1, .near) }
+        case .hug:
+            let seconds: CGFloat = 4.4, turn = cats[i].u * 2 * .pi, side: CGFloat = cats[i].right ? 1 : -1
+            if elapsed <= dt { cats[i].origin = CGPoint(x: cats[i].x, y: cats[i].y) }
+            // Rolls over onto its back, right where the ball is.
+            let k = min(1, elapsed / 0.24)
+            cats[i].x = cats[i].origin.x + side * arm * k
+            set(i, .hug); cats[i].u += dt / CatPose.period(.hug)
+            let u = cats[i].u - cats[i].u.rounded(.down), burst = u < 0.62 ? sin(u / 0.62 * .pi) : 0
+            yarn.v = 0; yarn.lift += (10.6 * size * k - yarn.lift) * min(1, dt * 14)
+            if k >= 1 { yarn.x += (cats[i].x - side * 0.8 * size + sin(turn * 5) * burst * 0.7 - yarn.x) * min(1, dt * 14) }
+            yarn.angle += sin(turn * 5) * burst * dt * 9
+            if elapsed > seconds { yarn.v = side * 46; next(i) }
+        }
     }
 
     // MARK: - Entrances
