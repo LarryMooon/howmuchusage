@@ -29,6 +29,7 @@ final class FloatingWindow: NSObject {
     private var hovering = false
     private var dragging = false
     private var observers: [NSObjectProtocol] = []
+    private var opacity: AnyCancellable?
 
     /// Put away with a click on the menu bar icon, until the next click.
     private(set) var isAway: Bool {
@@ -79,6 +80,12 @@ final class FloatingWindow: NSObject {
         state.onDrag = { [weak self] event in self?.drag(event) }
         state.onFigures = { [weak self] event in self?.drag(event) { self?.settings.floatRows = true } }
         state.onAdjust = { [weak self] in self?.fade() }
+        // Directly, not with the next redraw: those wait until the slider is
+        // let go, and the window has to follow it meanwhile.
+        opacity = settings.$floatOpacity.sink { [weak self] value in
+            guard let self, self.state.adjusting, !self.dragging else { return }
+            self.panel.alphaValue = CGFloat(value)
+        }
         observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.stayOnScreen() }
         })
