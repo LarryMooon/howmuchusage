@@ -1,5 +1,10 @@
 # Howmuchusage Release Notes
 
+## 2.8.1
+
+- A new install starts with the Line art cats and their percentages. If you already use Howmuchusage, nothing changes; the styles are in Settings.
+- For ports to other platforms: `docs/PORTING.md` (in Korean) and a port kit with every pose, the furniture and the numbers the cats live by. The kit is attached to the release; `Scripts/port-kit.sh` makes it.
+
 ## 2.8.0
 
 - The popover is now mostly a cat house. Every Claude Code and Codex session on this Mac is a cat (or a puppy, bunny or fox): working ones roam and play, resting ones sleep on the sofa, the cat tower or in a box, and one that waits for your answer shows a question mark. Running subagents follow along as kittens. Above the house there is one line for each limit.

@@ -298,7 +298,7 @@ extension CatHouse {
     private static func order(_ act: CatAct) -> Int { acts[act] ?? 0 }
 
     /// How many pictures a loop is kept in.
-    private static func moments(_ act: CatAct) -> Int {
+    static func moments(_ act: CatAct) -> Int {
         switch act {
         case .walk: return 24
         case .run, .leap: return 20

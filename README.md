@@ -8,18 +8,15 @@ web, iPhone, iPad).
   <img src="docs/images/cat-house.gif" alt="Clicking the menu bar item opens the usage with a cat house below it. Sessions arrive as cats, subagents as kittens; cats are petted and chase a laser; dark mode closes the curtains; the popover is dragged out into a small window and dropped back into the menu bar" width="640">
 </p>
 
-<p align="center">
-  <img src="docs/images/menubar-pals.png" alt="Howmuchusage pixel pals in the macOS menu bar: Claude 68% and 95% left on the left, a snail for Claude and one for Codex, Codex 0% and 73% left on the right" width="316">
-</p>
+A new install starts with **Line art**: a cat for each service, with the
+percentages beside them. Settings has three more styles, and puppies, bunnies
+and foxes. The solid part of a cat is the 5-hour limit, the line under it the week.
 
-<p align="center">
-  <img src="docs/images/popover.png" alt="The popover: Usage left, Claude Max 5h 68% (resets Fri 00:00) and 1w 95% (Thu 19:00), Codex Plus 5h 0% (21:48) and 1w 73% (Wed 23:32)" width="380">
-</p>
+![Silhouette and Line art animals running](docs/images/runners.gif)
 
 **Pixel pals** (Settings › Style) are small pixel characters whose bodies are
 the gauges: the upper gauge is the 5-hour session, the lower one the week.
-Pick a fox, long cat, whale or snail for each service (click the pal in the
-popover). Apricot is Claude, sky blue is Codex. They breathe while idle,
+Pick a fox, long cat, whale or snail for each service in Settings. Apricot is Claude, sky blue is Codex. They breathe while idle,
 walk while Codex or Claude Code works on this Mac, run when busy, and sleep
 when a limit is used up. Turn on numbers to see the percentages beside them.
 
@@ -54,8 +51,8 @@ version and notarization before quitting a running copy. It keeps macOS
 quarantine protections intact.
 
 Manual download:
-[Howmuchusage-2.8.0-universal-macos.zip](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.8.0-universal-macos.zip)
-([SHA-256](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.8.0-universal-macos.zip.sha256)).
+[Howmuchusage-2.8.1-universal-macos.zip](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.8.1-universal-macos.zip)
+([SHA-256](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.8.1-universal-macos.zip.sha256)).
 Move the app to Applications and open it. If verification fails, keep the
 existing copy and check the release source.
 
@@ -65,7 +62,8 @@ existing copy and check the release source.
   percent left and a thin battery bar. `CL` = Claude, `CX` = Codex. A plan
   without those windows shows the one it has instead (Codex Free: `30d`). A
   plan with a weekly limit only shows `MAX` for the five hours.
-- **Popover**, per service: plan, freshness and source, reset times, and
+- **Popover**: one line for each limit with what is left and when it resets.
+  Click the lines for the plan, the source and
   - Claude per-model weekly caps (for example *Weekly · Fable*),
   - Claude cloud session credits (`$235.28 of $250 left · expires in …`),
   - Codex credits when the account has them.
@@ -82,8 +80,6 @@ existing copy and check the release source.
   and a ∞ floats above. Pick a cat, puppy, bunny or fox for each service. Rest
   the pointer on one to pet it, or Option-click it. The gallop follows
   Eadweard Muybridge's 1887 photographs of a running cat.
-
-  ![Silhouette and Line art animals running](docs/images/runners.gif)
 
 - **Pixel pals** (Settings › Style): instead of bars, a small pixel
   character per service whose body is the gauge — upper gauge 5 hours,
