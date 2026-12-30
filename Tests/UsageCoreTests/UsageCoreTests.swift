@@ -1224,6 +1224,19 @@ final class CatHouseTests: XCTestCase {
         XCTAssertFalse(FloatingPlace.isMenuBar(CGPoint(x: 5000, y: 985), screens: [laptop, above]))
     }
 
+    func testTheToolTipBelongsToTheItemOnly() {
+        let laptop = (frame: CGRect(x: 0, y: 0, width: 2056, height: 1329), visible: CGRect(x: 0, y: 0, width: 2056, height: 1290))
+        let above = (frame: CGRect(x: -200, y: 1329, width: 1920, height: 1080), visible: CGRect(x: -200, y: 1329, width: 1920, height: 1050))
+        let item = CGRect(x: 1476, y: 1290, width: 154, height: 39)
+        func on(_ x: CGFloat, _ y: CGFloat, _ item: CGRect = item) -> Bool { FloatingPlace.isOnItem(CGPoint(x: x, y: y), item: item, screens: [laptop, above]) }
+        XCTAssertTrue(on(1500, 1300)); XCTAssertTrue(on(1500, 1329), "the very top of the screen")
+        XCTAssertFalse(on(1203, 105), "where it turned up")
+        XCTAssertFalse(on(1500, 1200), "below the item"); XCTAssertFalse(on(1300, 1300), "elsewhere in the menu bar")
+        XCTAssertTrue(on(900, 2395), "the menu bar of another display"); XCTAssertFalse(on(900, 1800)); XCTAssertFalse(on(9000, 1300))
+        // A menu bar that hides itself: the window waits above the screen.
+        XCTAssertTrue(on(1500, 1300, item.offsetBy(dx: 0, dy: 39))); XCTAssertFalse(on(1500, 700, item.offsetBy(dx: 0, dy: 39)))
+    }
+
     func testLeavingOrWakingDuringAnEntranceDoesNotStrandTheCat() throws {
         for ride in CatHouse.Ride.allCases {
             var house = CatHouse(seed: 9)
