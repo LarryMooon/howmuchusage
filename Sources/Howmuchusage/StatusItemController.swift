@@ -5,7 +5,7 @@ import SwiftUI
 import UsageCore
 
 @MainActor
-final class StatusItemController: NSObject, NSPopoverDelegate {
+final class StatusItemController: NSObject, NSPopoverDelegate, NSViewToolTipOwner {
     private let store: UsageStore
     private let statusItem: NSStatusItem
     private let statusView: UsageStatusView
@@ -37,6 +37,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     private let floating: FloatingWindow
     private var iconKey: String?
     private var wasFloating = false
+    private var toolTipBounds: NSRect?
 
     init(store: UsageStore, updates: UpdateController) {
         self.store = store
@@ -76,6 +77,10 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         floating.makeMenu = { [weak self] in self?.floatingMenu() }
         palView.onAppearance = { [weak self] in self?.showIcon() }
 
+        statusItem.button?.postsFrameChangedNotifications = true
+        observers.append(NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: statusItem.button, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.placeToolTip() }
+        })
         store.objectWillChange
             .merge(with: store.settings.objectWillChange)
             .receive(on: RunLoop.main)
@@ -389,8 +394,8 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     }
 
     private func render() {
+        placeToolTip()
         let summary = tooltip()
-        statusItem.button?.toolTip = summary
         // The item is drawn by hand, so without this VoiceOver has nothing to read.
         statusItem.button?.setAccessibilityLabel("Howmuchusage. " + summary.replacingOccurrences(of: "\n", with: ". "))
 
@@ -625,6 +630,24 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         palTimer?.invalidate()
         palTimer = nil
         palTimerInterval = 0
+    }
+
+    /// macOS asks for the text when the pointer rests on the item. Setting the
+    /// button's `toolTip` with every change ("30s ago") made macOS show it anew
+    /// each time, wherever the pointer was, once it had missed the pointer
+    /// leaving the item.
+    private func placeToolTip() {
+        guard let button = statusItem.button, button.bounds != toolTipBounds else { return }
+        toolTipBounds = button.bounds
+        button.removeAllToolTips()
+        button.addToolTip(button.bounds, owner: self, userData: nil)
+    }
+
+    func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String {
+        guard let item = view.window?.frame,
+              FloatingPlace.isOnItem(NSEvent.mouseLocation, item: item, screens: NSScreen.screens.map { ($0.frame, $0.visibleFrame) })
+        else { return "" } // Nothing is shown.
+        return tooltip()
     }
 
     /// Same values the menu bar draws: a window whose reset has passed reads

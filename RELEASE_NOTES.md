@@ -1,5 +1,9 @@
 # Howmuchusage Release Notes
 
+## 2.8.3
+
+- The tooltip of the menu bar item no longer turns up next to the pointer somewhere else on the screen.
+
 ## 2.8.2
 
 - In dark mode, the Line art cats no longer have a pale rim around the two paws on the far side.
