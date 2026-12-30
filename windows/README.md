@@ -7,6 +7,7 @@ A Windows port of [LarryMooon's Mac app](https://github.com/LarryMooon/howmuchus
 ## 쓰는 법
 
 - 작업 표시줄 시계 왼쪽의 고양이를 누르면 남은 사용량과 고양이 집이 열려요. 한 번 더 누르거나 바깥을 누르면 닫혀요.
+- 날씨 위젯이 켜져 있으면 그 왼쪽에 놓여요. 열린 앱이 많아 자리가 없으면 알림 영역의 얼굴 아이콘만 남아요. 아이콘을 눌러도 똑같이 열려요.
 - "남은 사용량" 글자를 끌어내면 항상 위에 뜨는 창이 돼요. 작업 표시줄에 떨어뜨리면 다시 들어가요.
 - 설정(톱니)에서 그림 모양, 동물, 숫자, 창, 로그인할 때 켜기를 바꿔요.
 - 작업 표시줄의 고양이에 마우스를 올려두면 쓰다듬고, Alt를 누르고 누르면 간식을 주거나 재주를 넘어요.
@@ -31,7 +32,7 @@ A Windows port of [LarryMooon's Mac app](https://github.com/LarryMooon/howmuchus
 | `hmu/models.py` | `Models`, `Display`, `PollPolicy`, the parsers |
 | `hmu/providers.py`, `local.py` | `UsageProviders` |
 | `hmu/store.py`, `settings.py`, `text.py` | `UsageStore`, `AppSettings`, `UIText` |
-| `hmu/app.py`, `panels.py`, `figures.py`, `house_view.py`, `ui.py`, `win.py` | the views and windows |
+| `hmu/app.py`, `panels.py`, `figures.py`, `house_view.py`, `ui.py`, `win.py`, `uia.py` | the views and windows |
 
 Everything is drawn by the same code as on the Mac, line by line, and compared with the pictures of the port kit. For a new version: `git diff v2.8.1 vNEXT -- Sources`.
 

@@ -22,6 +22,7 @@ win.buttons = lambda: (mouse[1], False)
 win.nobody_there = lambda: False
 win.front_is_ours = lambda: True
 win.fullscreen_over_taskbar = lambda: False
+real_items, win.taskbar_items = win.taskbar_items, lambda: None  # whatever is open on this PC
 FOLDER = Path(tempfile.mkdtemp())
 
 
@@ -222,6 +223,149 @@ def test_strip():
         assert not x.strip.grab().isNull()
     x.figures.play("claude", False)
     assert x.figures.stage.scene[0] == "pet"
+
+
+def test_free_spot():
+    apps = [("StartButton", 0, 55), ("Appid: a", 55, 600)]
+    spot = lambda items, right=1674, width=119: win.free_spot(right, width, items)  # noqa: E731
+    assert spot(None) == spot([]) == spot(apps) == 1674
+    assert spot(apps + [("WidgetsButton", 1510, 1662)]) == 1510, "beside the widgets"
+    assert spot([("WidgetsButton", 8, 160), ("StartButton", 700, 745)]) == 1674, "centered: they are far left"
+    assert spot([("WidgetsButton", 1400, 1500)]) == 1674, "wide enough between the two"
+    assert spot(apps + [("Appid: b", 600, 1400), ("WidgetsButton", 1510, 1662)]) is None
+    assert spot(apps + [("Appid: b", 600, 1391), ("WidgetsButton", 1510, 1662)]) == 1510, "just fits"
+    assert spot(apps + [("Appid: b", 600, 1600)]) is None
+    tray = [("SystemTrayIcon", 1646, 1678), ("NotifyItemIcon", 1678, 1710), ("SystemTrayIcon", 1806, 1876)]
+    assert spot(apps + tray) == 1646, "one more icon than its window knows of"
+    assert spot(apps + tray + [("WidgetsButton", 1482, 1634)]) == 1482 and spot(apps + tray, 1640) == 1640
+
+
+def test_widgets():
+    """The strip on this PC's taskbar, with others put on it."""
+    bar, right, _ = win.taskbar()
+    n, strip = x.strip.neighbours, x.strip
+    look, n.PAUSE = n.look, 0
+
+    def put(answer):
+        n.look = answer
+        n.stir()
+        for _ in range(3):  # one may still be on its way with the old answer
+            strip.place()
+            spin(0.06)
+        return strip.geometry()
+    try:
+        plain = put(lambda: None)
+        assert strip.isVisible() and abs(right - plain.right()) <= 6
+        for wide in (130, 90, 170):  # the weather gets longer and shorter
+            g = put(lambda: [("StartButton", 0, 40), ("WidgetsButton", right - 10 - wide, right - 10)])
+            assert strip.isVisible() and g.right() < right - 10 - wide and right - 10 - wide - g.right() <= 6 and g.width() == plain.width()
+        assert put(lambda: [("StartButton", 0, 40)]) == plain, "switched off"
+        put(lambda: [("Appid: a", 0, right - 200), ("WidgetsButton", right - 160, right - 10)])
+        assert not strip.isVisible() and not x.anchor().isEmpty(), "only the icon stays, and still opens"
+        assert put(lambda: [("StartButton", 0, 40)]) == plain and strip.isVisible()
+
+        # Centered, or without widgets, by a choice in the settings: at once.
+        real, n.PAUSE = win.taskbar_choices, 0.05
+        put(lambda: [("WidgetsButton", right - 140, right - 10)])
+        for _ in range(8):  # until it rests
+            strip.place()
+            spin(0.06)
+        try:
+            n.look = lambda: [("WidgetsButton", 4, 100)]
+            strip.place()
+            spin(0.06)
+            assert strip.geometry() != plain, "nothing says that it moved"
+            win.taskbar_choices = lambda: (1, 1)
+            for _ in range(3):
+                strip.place()
+                spin(0.06)
+            assert strip.geometry() == plain
+        finally:
+            win.taskbar_choices, n.PAUSE = real, 0
+        assert isinstance(real(), tuple)
+
+        # Read while it slides: followed to where it rests, told only once.
+        at = [right - 60]
+        put(lambda: [("WidgetsButton", at[0] - 130, at[0])])
+        n.stir()
+        for at[0] in (right - 50, right - 40, right - 30, right - 20, right - 10):
+            strip.place()
+            spin(0.1)
+        strip.place()
+        spin(0.1)
+        assert 0 < right - 140 - strip.geometry().right() <= 6
+
+        # Once or twice without an answer changes nothing; then do without.
+        beside = put(lambda: [("WidgetsButton", right - 140, right - 10)])
+
+        def broken(): raise OSError("Explorer is gone")
+        n.PAUSE = 100
+        n.asked = -1e9
+        assert put(broken) == beside
+        for _ in range(3):
+            n.asked = -1e9
+            strip.place()
+            spin(0.1)
+        assert strip.geometry() == plain and strip.isVisible()
+    finally:
+        n.look, n.PAUSE = look, win.Neighbours.PAUSE
+
+
+def test_neighbours_ask_little():
+    asked, answers = [], []
+    n = win.Neighbours(lambda work, done: answers.append((work, done)), lambda: None, lambda: asked.append(1) or [])
+
+    def answer():
+        work, done = answers.pop()
+        done(work(), None)
+    clock, real = [100.0], win.time.monotonic
+    win.time.monotonic = lambda: clock[0]
+    try:
+        assert n.get("a") is None and not n.known and len(answers) == 1
+        n.get("a")
+        assert len(answers) == 1, "one question at a time"
+        answer()
+        assert n.known and n.get("a") == [] and not answers
+
+        def beats(seconds, key):  # the app asks once a second
+            before = len(asked)
+            for _ in range(seconds):
+                clock[0] += 1
+                n.get(key)
+                if answers:
+                    answer()
+            return len(asked) - before
+        beats(5, "a")
+        assert beats(60, "a") == 6, "at rest, every ten seconds"
+        clock[0] += 0.5
+        n.get("b")
+        clock[0] += 0.5
+        answers and answer()
+        assert 2 <= beats(6, "b") <= 4, "a change is followed for some seconds"
+        assert beats(60, "b") == 6
+        clock[0] += 11
+        n.get("b")
+        assert len(answers) == 1
+        n.items = [("WidgetsButton", 1, 2)]
+        clock[0] += 6
+        assert n.get("b") is None and len(answers) == 1, "Explorer hangs: do without, and do not pile up"
+        answer()
+        assert n.get("b") == []
+    finally:
+        win.time.monotonic = real
+
+
+def test_real_taskbar():
+    """What is there now can be read, or nothing is; never on the main thread."""
+    out = []
+    x.store.background(real_items, lambda *found: out.append(found))
+    end = time.time() + 15
+    while not out and time.time() < end:
+        spin(0.05)
+    items, error = out[0]
+    assert error is None and (items is None or all(a < b for _, a, b in items)), out
+    if sys.getwindowsversion().build >= 22000 and items is not None:
+        assert any(id == "StartButton" for id, _, _ in items), items
 
 
 def test_broken_settings():

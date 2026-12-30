@@ -29,16 +29,25 @@ class Strip(QWidget):
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setWindowTitle("Howmuchusage")
         self.app, self.zoom = app, 1.25
+        self.neighbours = win.Neighbours(app.store.background, self.place)
         self.hover = QTimer(self, singleShot=True, interval=700, timeout=self._pet)
 
     def place(self):
-        """Left of the notification area; it moves and hides with the taskbar."""
+        """Left of the notification area, and of the widgets when they are
+        there; it moves and hides with the taskbar. Without room between them
+        and the app buttons only the icon stays."""
         spot = None if self.app.settings.floating or win.fullscreen_over_taskbar() else win.taskbar()
         if not spot:
             return self.hide()
         bar, right, _ = spot
         self.zoom = max(1, min(1.6, bar.height() * 0.69 / figures.HEIGHT))
         w = round(self.app.figures.width * self.zoom) + 8
+        items = self.neighbours.get((bar, right, w, win.taskbar_choices()))
+        if not self.neighbours.known:
+            return self.hide()  # a moment, instead of a flash over the widgets
+        right = win.free_spot(right, w + 4, items)
+        if right is None:
+            return self.hide()
         rect = QRect(round(right) - w - 4, round(bar.y()), w, round(bar.height()))
         if self.geometry() != rect:
             self.setGeometry(rect)
@@ -463,7 +472,17 @@ class App(QObject):
         the next second then."""
         import ctypes
         kind = ctypes.WINFUNCTYPE(None, ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_long, ctypes.c_long, ctypes.c_uint, ctypes.c_uint)
-        self._front_hook = kind(lambda *_: self.settings.floating or QTimer.singleShot(0, self.strip.place))
+
+        def look_again():
+            self.strip.neighbours.stir()
+            if not self.settings.floating:
+                self.strip.place()
+
+        def front(*_):
+            if not self.settings.floating:
+                QTimer.singleShot(0, self.strip.place)
+            QTimer.singleShot(700, look_again)  # perhaps it has a new button, which slides in
+        self._front_hook = kind(front)
         win.user.SetWinEventHook.argtypes = (ctypes.c_uint, ctypes.c_uint, ctypes.c_void_p, kind, ctypes.c_uint, ctypes.c_uint, ctypes.c_uint)
         win.user.SetWinEventHook.restype = ctypes.c_void_p
         win.user.SetWinEventHook(3, 3, None, self._front_hook, 0, 0, 0)

@@ -1,10 +1,13 @@
 """What only Windows can tell: the taskbar, the pointer, whether anyone looks."""
 import ctypes
+import time
 import winreg
 from ctypes import wintypes
 
 from PySide6.QtCore import QObject, QPoint, QPointF, QRect, QRectF, QTimer
 from PySide6.QtGui import QCursor, QGuiApplication
+
+from . import uia
 
 user, kernel = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
 H = wintypes.HWND
@@ -72,6 +75,93 @@ def taskbar():
     tray = _rect(user.FindWindowExW(bar, None, "TrayNotifyWnd", None))
     left = area.x() + (tray.x() - rect.x()) / screen.devicePixelRatio() if tray and tray.width() > 0 else area.right() - 160
     return area, left, screen
+
+
+def taskbar_choices():
+    """Left or centered, with or without widgets: cheap to read, and a new
+    choice moves the buttons."""
+    out = []
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced") as k:
+            for name in ("TaskbarAl", "TaskbarDa"):
+                try:
+                    out.append(winreg.QueryValueEx(k, name)[0])
+                except OSError:
+                    out.append(None)  # never chosen
+    except OSError:
+        pass
+    return tuple(out)
+
+
+def taskbar_items():
+    """[(id, left, right)] of the buttons on the taskbar, in points; None when
+    nothing can tell. Slow: not for the main thread."""
+    bar = user.FindWindowW("Shell_TrayWnd", None)
+    rect = _rect(bar)
+    found = uia.taskbar_buttons(bar) if rect else None
+    if found is None:
+        return None
+    area, screen = _logical(rect)
+    if not screen:
+        return None
+    k = screen.devicePixelRatio()
+    return [(id, area.x() + (left - rect.x()) / k, area.x() + (right - rect.x()) / k) for id, left, right in found]
+
+
+class Neighbours(QObject):
+    """Who else is on the taskbar. Asked off the main thread and only when
+    something may have moved; until the answer comes the last one counts.
+    Things slide to their places, so a change is followed until it rests."""
+    PAUSE, EVERY, PATIENCE, LOOKS = 0.9, 10, 5, 3
+
+    def __init__(self, background, changed, look=None):
+        super().__init__()
+        self.background, self.changed, self.look = background, changed, look or (lambda: taskbar_items())
+        self.items, self.known, self.asking, self.looks = None, False, False, 1
+        self.key, self.asked, self.failed = None, 0.0, 0
+
+    def stir(self): self.looks = self.LOOKS  # something may be moving
+
+    def get(self, key):
+        """`key` is what else is known of the taskbar; a new one asks anew."""
+        now = time.monotonic()
+        if key != self.key:
+            self.key = key
+            self.stir()
+        waited = now - self.asked
+        if self.asking:
+            if waited > self.PATIENCE:
+                self.items, self.known = None, True  # Explorer hangs: do without
+        elif not self.known or waited >= (self.PAUSE if self.looks else self.EVERY):
+            self.asking, self.looks, self.asked = True, max(0, self.looks - 1), now
+            self.background(self.look, self._found)
+        return self.items
+
+    def _found(self, items, error):
+        items, news = None if error else items, not self.known
+        self.asking, self.known = False, True
+        self.failed = self.failed + 1 if items is None else 0
+        if self.items is not None and 0 < self.failed < 3:
+            self.stir()  # Explorer was busy: what was there still is
+            return
+        if news or items != self.items:
+            self.looks = max(self.looks, 2)
+            self.items = items
+            self.changed()
+
+
+def free_spot(right, width, items):
+    """The right edge for something that wide, left of the notification area:
+    beside the widgets if they are in the way. None when only app buttons are
+    there to cover. The window of the notification area is late to grow when
+    it gets another icon, so its icons count too."""
+    right = min([right] + [left for id, left, _ in items or () if id in uia.TRAY])
+    for id, left, end in items or ():
+        if id == uia.WIDGETS and left < right and end > right - width:
+            right = left
+    if any(id != uia.WIDGETS and left < right and end > right - width for id, left, end in items or ()):
+        return None
+    return right
 
 
 def fullscreen_over_taskbar():
