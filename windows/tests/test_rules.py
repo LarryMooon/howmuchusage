@@ -235,13 +235,34 @@ def test_sessions():
         assert scan()[0].state == "waiting"
 
 
+def test_find_claude():
+    import os
+    from hmu import store
+    home, path = local.HOME, os.environ["PATH"]
+    with tempfile.TemporaryDirectory() as folder:
+        local.HOME = Path(folder) / "a b"
+        other = Path(folder) / "path"
+        other.mkdir()
+        os.environ["PATH"] = str(other)
+        try:
+            assert store.find_claude() is None
+            usual = local.HOME / ".local/bin/claude.exe"
+            usual.parent.mkdir(parents=True)
+            usual.write_bytes(b"")
+            assert Path(store.find_claude()) == usual
+            (other / "claude.cmd").write_text("@echo off")
+            assert Path(store.find_claude()).parent == other, "the one in PATH comes first"
+        finally:
+            local.HOME, os.environ["PATH"] = home, path
+
+
 def test_words():
     text.KOREAN = True
     now = time.mktime((2026, 12, 30, 12, 0, 0, 0, 0, -1))
     assert text.reset_time(now + 3600, now) == "13:00" and text.reset_time(now + 86400, now) == "목 12:00" and text.reset_time(now + 8 * 86400, now) == "1. 7."
     assert text.duration(90061) == "1일 1시간" and text.age(now - 540, now) == "9분 전"
     assert text.message("Claude usage request failed (HTTP 500).") == "Claude 사용량 요청 실패 (HTTP 500)"
-    for name in ("SIGNED_OUT", "EXPIRED", "UNAUTHORIZED", "LIMITED", "FORMAT", "NO_CODEX", "CODEX_OUT", "NOT_CONNECTED"):
+    for name in ("SIGNED_OUT", "EXPIRED", "UNAUTHORIZED", "LIMITED", "FORMAT", "NO_CODEX", "NO_CLAUDE", "CODEX_OUT", "NOT_CONNECTED"):
         assert text.message(getattr(text, name)) != getattr(text, name)
 
 

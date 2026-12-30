@@ -368,6 +368,45 @@ def test_real_taskbar():
         assert any(id == "StartButton" for id, _, _ in items), items
 
 
+def test_no_claude():
+    """Asked to sign in without Claude Code: told in the app, no console."""
+    from hmu import store as T, text
+    st, started, opened = x.store, [], []
+    find, popen, browse, read, korean = T.find_claude, T.subprocess.Popen, T.webbrowser.open, st.claude.read, text.KOREAN
+    T.subprocess.Popen, T.webbrowser.open = lambda *a, **k: started.append(a[0]), opened.append
+
+    def signed_out(): raise T.Problem("signedOut", text.SIGNED_OUT)
+    st.claude.read = signed_out
+    snapshot, st.states["claude"].snapshot = st.states["claude"].snapshot, None
+    try:
+        st._answered("claude", None, T.Problem("signedOut", text.SIGNED_OUT))
+        x.popover.close_()
+        x.show_popover()
+        spin(0.1)
+        panel = x.popover.panel
+        T.find_claude = lambda: None
+        click(panel, text.t("Claude Code로 로그인", "Sign in via Claude Code"))
+        assert not started and st.states["claude"].connection == ("setup", "noClaude", text.NO_CLAUDE)
+        for text.KOREAN, label, words in ((True, "설치 안내 열기", "설치"), (False, "How to install", "Install")):
+            assert words in text.message(text.NO_CLAUDE)
+            panel.refresh()
+            spin(0.1)
+            click(panel, label)
+        text.KOREAN = korean
+        assert opened == [T.CLAUDE_SETUP] * 2 and T.CLAUDE_SETUP.startswith("https://code.claude.com/docs/")
+        st._answered("claude", None, T.Problem("signedOut", text.SIGNED_OUT))
+        assert st.states["claude"].connection[1] == "noClaude", "it stays until it is installed"
+        T.find_claude = lambda: r"C:\a b\claude.exe"
+        st._answered("claude", None, T.Problem("signedOut", text.SIGNED_OUT))
+        assert st.states["claude"].connection[1] == "signedOut" and not st.no_claude
+        st.open_claude()
+        assert started == [r'cmd /k ""C:\a b\claude.exe""']
+    finally:
+        T.find_claude, T.subprocess.Popen, T.webbrowser.open, st.claude.read, text.KOREAN = find, popen, browse, read, korean
+        st.states["claude"].snapshot, st.states["claude"].connection = snapshot, ("connected", None, None)
+        x.popover.close_()
+
+
 def test_broken_settings():
     folder = Path(tempfile.mkdtemp())
     for content in ("{", "[]", '{"menuBarStyle": 5, "floatPlace": "x", "floatOpacity": "a", "showHouse": null}'):

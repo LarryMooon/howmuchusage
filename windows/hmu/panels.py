@@ -496,6 +496,7 @@ class UsagePanel(Panel, SettingsPart):
         retry = (t("다시 시도", "Retry"), st.connect_claude, False)
         if need == "notInstalled": buttons = [(t("설치 명령 복사", "Copy install command"), copy, False), (t("codex 위치 지정…", "Locate codex…"), self.locate_codex, False)]
         elif need == "claudeNotConnected": buttons = [(t("Claude 연결", "Connect Claude"), st.connect_claude, True)]
+        elif need == "noClaude": buttons = [(t("설치 안내 열기 ↗", "How to install ↗"), st.open_claude_setup, True), retry]
         elif need == "expired": buttons = [(t("Claude Code 열기", "Open Claude Code"), st.open_claude, False), (t("다시 시도", "Retry"), lambda: st.kick("claude"), False)]
         elif need == "apiKey" or st.states["codex"].connection[1] == need and st.states["claude"].connection[1] != need: buttons = [sign_in]
         else: buttons = [claude, retry]

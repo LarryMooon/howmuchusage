@@ -3,6 +3,7 @@ ask, wait as long as its server likes, ask again. Local use, a new network or
 waking up only bring the next question closer."""
 import os
 import random
+import shutil
 import subprocess
 import threading
 import time
@@ -15,6 +16,14 @@ from .models import PROVIDERS, POLICIES, Mood, Poll, Snapshot, Window
 from .providers import RELEASES, VERSION, Claude, Codex, Problem, is_newer, latest_version
 
 LAST = {"claude": "lastClaude", "codex": "lastCodex"}
+CLAUDE_SETUP = text.t("https://code.claude.com/docs/ko/setup", "https://code.claude.com/docs/en/setup")
+
+
+def find_claude():
+    """Its installer leaves ~/.local/bin out of PATH."""
+    found = shutil.which("claude")
+    usual = local.HOME / ".local" / "bin" / "claude.exe"
+    return found or (str(usual) if usual.is_file() else None)
 
 
 class State:
@@ -59,6 +68,7 @@ class Store(QObject):
         self.states = {p: State() for p in PROVIDERS}
         self.now, self.sessions, self.levels = time.time(), [], {}
         self.double_end = self.refresh_note = None
+        self.no_claude = False  # asked for, but not installed
         self.update, self.update_note = None, None  # a newer version of the original
         self.quitting = False
         self._back.connect(self._run_back)
@@ -251,10 +261,17 @@ class Store(QObject):
 
     def open_claude(self):
         """A console with `claude`, which starts its own sign-in if needed."""
+        program = find_claude()
+        self.no_claude = program is None
+        if self.no_claude:
+            return self._connection("claude", "setup", "noClaude", text.NO_CLAUDE)
         try:
-            subprocess.Popen(["cmd", "/k", "claude"], creationflags=subprocess.CREATE_NEW_CONSOLE, cwd=str(local.HOME))
+            # cmd takes the outer quotes away, so the path keeps its own.
+            subprocess.Popen(f'cmd /k ""{program}""', creationflags=subprocess.CREATE_NEW_CONSOLE, cwd=str(local.HOME))
         except OSError as e:
             self._connection("claude", "failing", None, e.strerror)
+
+    def open_claude_setup(self): webbrowser.open(CLAUDE_SETUP)
 
     def connect_codex(self):
         self._connection("codex", "connecting", None, "Starting ChatGPT sign-in…")
@@ -308,6 +325,7 @@ class Store(QObject):
             self.apply(found, True)
             state.connection = ("connected", None, None)
             if p == "claude":
+                self.no_claude = False
                 state.warning = self.claude.warning
                 self._remember_poll()
                 self.background(self.claude.double_usage_end, self._double)
@@ -323,13 +341,18 @@ class Store(QObject):
             elif not (p == "codex" and state.connection[0] == "connecting" and problem.kind == "signedOut"):
                 # "Finish signing in" stays while the browser is open.
                 state.connection = ("setup", problem.kind, str(problem))
+                if p == "claude" and self.no_claude:
+                    # Until it is installed, that stays the thing to say.
+                    self.no_claude = find_claude() is None
+                    if self.no_claude:
+                        state.connection = ("setup", "noClaude", text.NO_CLAUDE)
         self._sleep(p)
         self.changed.emit()
 
     def _sleep(self, p):
         state, policy, now = self.states[p], POLICIES[p], time.time()
         delay, need = policy.next_delay(state.poll, now), state.connection[1]
-        if p == "claude" and need in ("expired", "signedOut"):
+        if p == "claude" and need in ("expired", "signedOut", "noClaude"):
             delay = min(delay, 60)  # looking at the login again is cheap
         if need == "claudeNotConnected":
             delay = policy.idle

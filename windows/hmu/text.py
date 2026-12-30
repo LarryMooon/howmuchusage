@@ -65,6 +65,7 @@ UNREADABLE = "Claude Code's saved login can't be read (it may be damaged). Run `
 FORMAT = "Claude's usage response changed format. This app needs an update; showing the last value."
 RENEWAL = "Claude's login renewal answer was not understood; the login was not changed."
 FORBIDDEN = "This Claude login cannot read usage (403). Use a normal `claude` /login, not a setup token."
+NO_CLAUDE = "Signing in needs Claude Code, which is not on this PC. Install it, sign in once, then press Retry."
 NO_CODEX = "Codex CLI not found in the usual places. Install it (npm install -g @openai/codex) or locate it."
 CODEX_OUT = "Sign in with ChatGPT to show Codex usage."
 CODEX_KEY = "Codex is signed in with an API key; plan limits need a ChatGPT sign-in."
@@ -81,6 +82,7 @@ _MESSAGES = {
     FORMAT: "Claude 사용량 응답 형식이 바뀌었어요. 앱 업데이트가 필요해요. 저장된 값을 보여줘요.",
     RENEWAL: "Claude 로그인 갱신 응답을 이해하지 못했어요. 로그인은 그대로예요.",
     FORBIDDEN: "이 Claude 로그인으로는 사용량을 읽을 수 없어요(403). 설정 토큰 말고 `claude`에서 /login 해 주세요.",
+    NO_CLAUDE: "로그인하려면 Claude Code가 필요한데 이 PC에 없어요. 설치하고 한 번 로그인한 뒤 ‘다시 시도’를 눌러 주세요.",
     NO_CODEX: "Codex CLI를 찾지 못했어요. 설치(npm install -g @openai/codex)하거나 위치를 지정해 주세요.",
     CODEX_OUT: "Codex 사용량을 보려면 ChatGPT로 로그인해 주세요.",
     CODEX_KEY: "Codex가 API 키로 로그인돼 있어요. 요금제 한도를 보려면 ChatGPT로 로그인해 주세요.",
