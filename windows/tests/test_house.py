@@ -1,5 +1,6 @@
 """The author's CatHouseTests, for the port. `python -X utf8 test_house.py [name ...]`"""
 import os, random, sys
+from math import hypot
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from PySide6.QtGui import QGuiApplication
@@ -105,7 +106,8 @@ def test_nothing_gets_stuck():
 def test_no_dithering():
     for seed in range(1, 5):
         h, changes, last, dith = CatHouse(seed), {}, {}, {}
-        h.settle([S("a", kittens=3)] + full()[1:], KINDS)
+        # A mother asleep on the sofa too, her kittens waiting below.
+        h.settle([S("a", kittens=3)] + full()[1:] + [S("m", "codex", "resting", kittens=5)], KINDS)
         for tick in range(6000):
             h.advance(0.05)
             for c in h.cats:
@@ -193,6 +195,28 @@ def test_feet():
         if a[1] >= 20 and b[1] >= 20 and b[0] < a[0]:
             n += 1; slid = max(slid, abs((b[0] - a[0]) * 1.24 + (v - u) * catpose.WALK_STRIDE * 1.24))
     assert n > 110 and slid < 0.001
+
+
+def test_nobody_settles_inside_another():
+    # A full house for a few minutes: nobody sits inside anybody else.
+    for seed in range(1, 4):
+        h = CatHouse(seed)
+        some = [S(f"w{i}", ("claude", "codex")[i % 2]) for i in range(6)] + [S(f"r{i}", ("claude", "codex")[i % 2], "resting") for i in range(5)] + [S("q", state="waiting")]
+        h.settle(some, KINDS)
+        together, worst = {}, (0.0, "")
+        for tick in range(4800):
+            if tick % 400 == 399:
+                s = some[tick // 400 % 11]; s.state = "working" if s.state == "resting" else "resting"
+                h.update(some, KINDS)
+            h.advance(0.05)
+            still, now = [c for c in h.cats if not c.airborne and not c.arriving and c.speed == 0 and c.scale == 1], {}
+            for n, a in enumerate(still):
+                for b in still[n + 1:]:
+                    if hypot(a.x - b.x, (a.y - b.y) * 2) < 13:
+                        now[a.id, b.id] = t = together.get((a.id, b.id), 0.0) + 0.05
+                        worst = max(worst, (t, f"{a.id} {a.act} + {b.id} {b.act} at {a.x:.0f},{a.y:.0f} after {tick // 20} s"))
+            together = now
+        assert worst[0] < 1.5, (seed, worst)
 
 
 def test_far_paws():

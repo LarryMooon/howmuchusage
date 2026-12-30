@@ -8,6 +8,7 @@ struct HouseView: NSViewRepresentable {
     let kinds: [Provider: RunnerKind]
     let look: RunnerLook
     let still: Bool
+    var easy = false
     var width: CGFloat = CatHouse.size.width
     /// The house as a handle for its window; clicks still reach the cats.
     var onDrag: ((NSEvent) -> Void)?
@@ -22,6 +23,7 @@ struct HouseView: NSViewRepresentable {
         view.onDrag = onDrag
         view.onShow = onShow
         view.still = still
+        view.easy = easy
         view.theme = HouseTheme(dark: colorScheme == .dark, look: look)
         view.show(sessions, kinds: kinds)
     }
@@ -30,11 +32,14 @@ struct HouseView: NSViewRepresentable {
 }
 
 final class HouseCanvas: NSView {
-    private static let frameTime: TimeInterval = 1.0 / 20
+    private var frameTime: TimeInterval { easy ? 1.0 / 8 : 1.0 / 20 }
 
     var theme = HouseTheme(dark: true, look: .silhouette) { didSet { if theme != oldValue { refresh() } } }
     /// Reduce Motion: one quiet picture.
     var still = false { didSet { if still != oldValue { runOrRest() } } }
+
+    /// The Mac is busy: fewer frames, at the same pace.
+    var easy = false { didSet { if easy != oldValue { runOrRest() } } }
 
     var onDrag: ((NSEvent) -> Void)?
     var onShow: () -> Void = {}
@@ -112,8 +117,8 @@ final class HouseCanvas: NSView {
         refresh()
         guard window != nil, !still else { return }
         last = Date()
-        let timer = Timer(timeInterval: Self.frameTime, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
-        timer.tolerance = Self.frameTime * 0.2
+        let timer = Timer(timeInterval: frameTime, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
+        timer.tolerance = frameTime * 0.2
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
@@ -129,7 +134,9 @@ final class HouseCanvas: NSView {
         // Sleepers breathe slowly; every other frame will do.
         if house.isQuiet, pointer == nil, turn % 2 == 1 { return }
         last = now
-        house.advance(by: passed)
+        // Small steps, however few pictures there are.
+        let steps = max(1, Int((min(0.3, passed) / 0.07).rounded(.up)))
+        for _ in 0..<steps { house.advance(by: min(0.3, passed) / Double(steps)) }
         point()
         refresh()
     }

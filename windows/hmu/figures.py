@@ -23,7 +23,7 @@ class Figures(QObject):
         self.store, self.settings = store, store.settings
         self.stage, self.pals = stage.Stage(time.time()), pals.Animator(time.time())
         self.width, self.providers, self.numbers, self.blocks = 60, [], {}, []
-        self.compact = self.still = self.on = False
+        self.compact = self.still = self.easy = self.on = False
         self.picture = self.content = None
         self._kept, self._pals = {}, {}
         self.timer = QTimer(self, timeout=self._tick)
@@ -84,7 +84,9 @@ class Figures(QObject):
     def _schedule(self):
         if self.still or not self.on:
             return self.timer.stop()
-        interval = round((self.stage if self.settings.runner_look else self.pals).interval * 1000)
+        # Every other picture is enough while the PC is busy; they are drawn
+        # for the time, so nobody walks slower.
+        interval = round((self.stage if self.settings.runner_look else self.pals).interval * (2000 if self.easy else 1000))
         if not self.timer.isActive() or self.timer.interval() != interval:
             self.timer.start(interval)
 

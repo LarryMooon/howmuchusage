@@ -234,7 +234,7 @@ private struct UsageScreen<Buttons: View, Below: View>: View {
 
             if showHouse {
                 HouseView(sessions: store.houseSessions, kinds: settings.houseKinds,
-                          look: settings.menuBarStyle.runnerLook ?? .silhouette, still: reduceMotion, width: width, onDrag: houseMoves ? onDrag : nil, onShow: { store.houseShown() })
+                          look: settings.menuBarStyle.runnerLook ?? .silhouette, still: reduceMotion, easy: store.takesItEasy, width: width, onDrag: houseMoves ? onDrag : nil, onShow: { store.houseShown() })
             }
         }
         .frame(width: width)
@@ -734,6 +734,18 @@ struct SettingsScreen: View {
                     Text(UIText.t("움직임 줄이기", "Reduce motion")).font(.system(size: 12)).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .toggleStyle(.switch).controlSize(.small)
+                if !settings.reduceMotion {
+                    Toggle(isOn: $settings.easeWhenBusy) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(UIText.t("바쁠 때만 줄이기", "Ease off when busy")).font(.system(size: 12))
+                            Text(store.takesItEasy ? UIText.t("지금 줄이는 중이에요", "Easing off right now")
+                                 : UIText.t("Mac이 바쁘거나 저전력 모드면 덜 부드럽게", "Fewer frames while the Mac is busy or in Low Power Mode"))
+                                .font(.caption2).foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .toggleStyle(.switch).controlSize(.small)
+                }
             }
             Divider()
             VStack(alignment: .leading, spacing: 8) {

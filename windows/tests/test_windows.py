@@ -193,6 +193,38 @@ def test_opacity():
     spin(0.3)
 
 
+def test_ease():
+    # The PC is busy, and the user wants fewer frames then.
+    from hmu.house_view import HouseCanvas
+    clock, load, real = [0.0, 0.0], [0.95], (win.system_times, win.saving_power)
+
+    def times():
+        clock[0] += load[0]
+        clock[1] += 1.0
+        return tuple(clock)
+
+    def look(times):
+        for _ in range(times):
+            x._look_at_load()
+        return x.easy
+    win.system_times, win.saving_power = times, lambda: False
+    try:
+        assert not look(9), "off unless asked for"
+        s.easeWhenBusy = True
+        assert not look(3), "ten seconds are a short burst"
+        assert look(1) and x.figures.easy and HouseCanvas.every and all(h.timer.interval() == 125 for h in HouseCanvas.every)
+        load[0] = 0.2
+        assert not look(3) and all(h.timer.interval() == 50 for h in HouseCanvas.every)
+        win.saving_power = lambda: True
+        assert look(1)
+        s.easeWhenBusy = False
+        assert not look(1)
+    finally:
+        win.system_times, win.saving_power = real
+    busy, total = win.system_times()
+    assert 0 < busy <= total and win.saving_power() in (True, False)
+
+
 def test_restart():
     place, at = list(s.floatPlace), f.body()
     s.save()

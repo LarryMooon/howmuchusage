@@ -188,6 +188,26 @@ def front_is_ours():
     return not front or pid.value == kernel.GetCurrentProcessId()
 
 
+def system_times():
+    """Busy and total time of all cores since the start, or None."""
+    idle, kernel_, user_ = (wintypes.FILETIME() for _ in range(3))
+    if not kernel.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kernel_), ctypes.byref(user_)):
+        return None
+    idle, kernel_, user_ = ((t.dwHighDateTime << 32) + t.dwLowDateTime for t in (idle, kernel_, user_))
+    return kernel_ + user_ - idle, kernel_ + user_  # kernel time counts the idle time too
+
+
+class _Power(ctypes.Structure):
+    _fields_ = [("line", ctypes.c_ubyte), ("battery", ctypes.c_ubyte), ("percent", ctypes.c_ubyte), ("saver", ctypes.c_ubyte),
+                ("left", wintypes.DWORD), ("full", wintypes.DWORD)]
+
+
+def saving_power():
+    """Battery saver is on."""
+    info = _Power()
+    return bool(kernel.GetSystemPowerStatus(ctypes.byref(info))) and info.saver == 1
+
+
 class _LastInput(ctypes.Structure):
     _fields_ = [("size", wintypes.UINT), ("time", wintypes.DWORD)]
 

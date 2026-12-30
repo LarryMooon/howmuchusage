@@ -17,6 +17,7 @@ from .ui import SERVICE, advance, font
 class HouseCanvas(QWidget):
     seen = Signal()
     every = []
+    easy = False
 
     def __init__(self, parent, width, press=None, round_corners=0):
         super().__init__(parent)
@@ -27,12 +28,19 @@ class HouseCanvas(QWidget):
         self.house, self.sessions, self.kinds = CatHouse(), [], {}
         self.pointer = self.pointed = self._room = self._room_key = self._tag = None
         self.sprites, self.turn, self.away, self.last = [], 0, False, time.monotonic()
-        self.timer = QTimer(self, interval=50, timeout=self._tick)
+        self.timer = QTimer(self, interval=125 if HouseCanvas.easy else 50, timeout=self._tick)
         self.timer.setTimerType(Qt.PreciseTimer)
         HouseCanvas.every.append(self)
 
     @staticmethod
     def any_visible(): return any(h.isVisible() for h in HouseCanvas.every)
+
+    @staticmethod
+    def ease(on):
+        """The PC is busy: fewer frames, at the same pace."""
+        HouseCanvas.easy = on
+        for h in HouseCanvas.every:
+            h.timer.setInterval(125 if on else 50)
 
     def show_sessions(self, sessions, kinds, theme, still, border=None):
         changed = theme != self.theme or border != self.border
@@ -82,7 +90,11 @@ class HouseCanvas(QWidget):
         if self.house.quiet and self.pointer is None and self.turn % 2:
             return
         passed, self.last = now - self.last, now
-        self.house.advance(passed)
+        # Small steps, however few pictures there are.
+        passed = min(0.3, passed)
+        steps = max(1, math.ceil(passed / 0.07))
+        for _ in range(steps):
+            self.house.advance(passed / steps)
         self._point()
         self.refresh()
 

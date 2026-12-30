@@ -561,6 +561,12 @@ final class StatusItemController: NSObject, NSPopoverDelegate, NSViewToolTipOwne
         NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || store.settings.reduceMotion
     }
 
+    /// Every other picture is enough while the Mac is busy; they are drawn
+    /// for the time, so nobody walks slower.
+    private var tickInterval: TimeInterval {
+        (store.settings.menuBarStyle.runnerLook != nil ? stage.tickInterval : pals.tickInterval) * (store.takesItEasy ? 2 : 1)
+    }
+
     private func schedulePalTimer() {
         guard !reduceMotion else {
             pals.still = true
@@ -573,8 +579,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate, NSViewToolTipOwne
             stopPalTimer()
             return
         }
-        let runs = store.settings.menuBarStyle.runnerLook != nil
-        let interval = runs ? stage.tickInterval : pals.tickInterval
+        let interval = tickInterval
         guard palTimer == nil || abs(interval - palTimerInterval) > 0.001 else { return }
         stopPalTimer()
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
@@ -584,11 +589,11 @@ final class StatusItemController: NSObject, NSPopoverDelegate, NSViewToolTipOwne
                     // Equal pictures are not drawn again.
                     self.stage.advance(to: Date())
                     self.drawPals()
-                    if abs(self.stage.tickInterval - self.palTimerInterval) > 0.001 { self.schedulePalTimer() }
+                    if abs(self.tickInterval - self.palTimerInterval) > 0.001 { self.schedulePalTimer() }
                     return
                 }
                 if self.pals.tick(now: Date()) { self.drawPals() }
-                if abs(self.pals.tickInterval - self.palTimerInterval) > 0.001 { self.schedulePalTimer() }
+                if abs(self.tickInterval - self.palTimerInterval) > 0.001 { self.schedulePalTimer() }
             }
         }
         timer.tolerance = interval * 0.1

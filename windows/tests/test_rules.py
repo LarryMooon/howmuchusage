@@ -61,6 +61,21 @@ def test_polling():
     assert p.scheduled(240, poll, NOW + 100, NOW, 0.5) == 105, "right after a reset"
 
 
+def test_workload():
+    work = M.Workload()
+
+    def note(load, seconds, strained=False):
+        for _ in range(seconds // 5):
+            work.note(load, strained, 5.0)
+        return work.busy
+    assert not note(0.95, 10), "a short burst"
+    note(0.2, 5)
+    assert not note(0.95, 10), "two bursts are not one long one"
+    assert note(0.95, 5) and note(0.6, 60) and note(0.3, 10) and not note(0.3, 5) and not note(0.6, 60)
+    # Saving power: at once, and until it has been calm for a while.
+    assert note(0.1, 5, True) and note(0.1, 10) and not note(0.1, 5)
+
+
 def test_claude_answer():
     s = M.parse_claude({
         "five_hour": {"utilization": 12, "resets_at": "2026-12-30T10:00:00.123456789+00:00"}, "seven_day": {"utilization": 30, "resets_at": None},

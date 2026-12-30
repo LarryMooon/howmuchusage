@@ -1,6 +1,6 @@
 # Howmuchusage for Windows
 
-A Windows port of [LarryMooon's Mac app](https://github.com/LarryMooon/howmuchusage), version 2.8.3: how much of Claude and Codex is left, with the cat house. MIT License, © LarryMooon (see `../LICENSE`).
+A Windows port of [LarryMooon's Mac app](https://github.com/LarryMooon/howmuchusage), version 2.8.4: how much of Claude and Codex is left, with the cat house. MIT License, © LarryMooon (see `../LICENSE`).
 
 윈도우용 이식판입니다. `시작.bat`을 누르면 켜집니다. Python 3.11 이상이 필요하고, 화면 부품(PySide6)은 처음 한 번 저절로 설치됩니다.
 
@@ -35,7 +35,7 @@ A Windows port of [LarryMooon's Mac app](https://github.com/LarryMooon/howmuchus
 | `hmu/store.py`, `settings.py`, `text.py` | `UsageStore`, `AppSettings`, `UIText` |
 | `hmu/app.py`, `panels.py`, `figures.py`, `house_view.py`, `ui.py`, `win.py`, `uia.py` | the views and windows |
 
-Everything is drawn by the same code as on the Mac, line by line, and compared with the pictures of the port kit. For a new version: `git diff v2.8.3 vNEXT -- Sources`.
+Everything is drawn by the same code as on the Mac, line by line, and compared with the pictures of the port kit. For a new version: `git diff v2.8.4 vNEXT -- Sources`.
 
 ### Updates
 
