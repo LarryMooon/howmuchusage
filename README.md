@@ -56,6 +56,20 @@ Manual download:
 Move the app to Applications and open it. If verification fails, keep the
 existing copy and check the release source.
 
+### Windows
+
+There is a Windows version, ported by [kwy3804-svg](https://github.com/kwy3804-svg):
+the cats sit on the taskbar, left of the clock. It needs Windows 11 and
+[Python 3.11 or newer](https://www.python.org/downloads/), and is run from its source.
+
+1. Download [the repository as a zip](https://github.com/LarryMooon/howmuchusage/archive/refs/heads/main.zip)
+   and unpack it, or clone it.
+2. Double-click `windows\시작.bat`. The first time it installs PySide6 with pip.
+3. Click the cat and connect Claude. It reads the login of Claude Code on that PC.
+
+It tells you about new versions but does not install them. More, in Korean:
+[windows/README.md](windows/README.md).
+
 ## What it shows
 
 - **Menu bar**: two rows per service, `5h` session and `1w` weekly, with the
@@ -256,6 +270,8 @@ after approval. Only package the exported, stapled app.
 | `Sources/UsageProviders` | codex app-server client, Claude login + usage client, local sources, statusline bridge |
 | `Sources/Howmuchusage` | Menu bar app (AppKit status item + SwiftUI popover) |
 | `Sources/HowmuchusageProbe` | Debug CLI |
+| `windows/` | Windows version (Python, PySide6) |
+| `docs/PORTING.md` | How to port the app (Korean) |
 | `Wiki/` | Design notes and work log (Korean) |
 | `docs/v2-design.html` | Interactive design overview |
 
