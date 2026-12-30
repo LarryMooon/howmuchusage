@@ -287,12 +287,12 @@ def test_codex_logs():
 def test_versions():
     """Windows has its own file; none there yet is no error."""
     here = Path(P.__file__).resolve().parent.parent / "latest.json"
-    assert json.loads(here.read_text("utf-8"))["version"] == P.VERSION and P.MANIFEST.endswith("/main/windows/latest.json")
+    assert not P.is_newer(json.loads(here.read_text("utf-8"))["version"], P.VERSION) and P.MANIFEST.endswith("/main/windows/latest.json")
     from hmu import store
     s = store.Store.__new__(store.Store)
     store.QObject.__init__(s)
-    s.update = s.update_note = None
-    s.settings = type("Settings", (), {"autoUpdate": True})
+    s.update = s.update_note = s.updating = s._release = None
+    s.settings = type("Settings", (), {"autoUpdate": False})
 
     def background(work, done):
         try:

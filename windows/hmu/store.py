@@ -12,8 +12,9 @@ import webbrowser
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from . import local, models, text
+from . import update as updates
 from .models import PROVIDERS, POLICIES, Mood, Poll, Snapshot, Window
-from .providers import RELEASES, VERSION, Claude, Codex, Problem, is_newer, latest_version
+from .providers import GUIDE, VERSION, Claude, Codex, Problem, is_newer
 
 LAST = {"claude": "lastClaude", "codex": "lastCodex"}
 CLAUDE_SETUP = text.t("https://code.claude.com/docs/ko/setup", "https://code.claude.com/docs/en/setup")
@@ -70,6 +71,9 @@ class Store(QObject):
         self.double_end = self.refresh_note = None
         self.no_claude = False  # asked for, but not installed
         self.update, self.update_note = None, None  # a newer version for Windows
+        self.updating = None  # "getting", "ready"
+        self.may_restart, self.restart = (lambda: False), (lambda: None)  # the app's
+        self._release, self._asked_for = None, False
         self.quitting = False
         self._back.connect(self._run_back)
         self.claude = Claude(auto_refresh=settings.claudeAutoRefresh)
@@ -464,24 +468,68 @@ class Store(QObject):
     # New versions
 
     def check_update(self, manual=False):
-        if not manual and not self.settings.autoUpdate:
+        if self.updating:
             return
         if manual:
             self.update_note = text.t("확인 중…", "Checking…")
             self.changed.emit()
 
-        def done(version, error):
-            if error is None and version is None:
+        def done(found, error):
+            if error is None and found is None:
                 self.update_note = text.t("아직 알릴 새 버전이 없어요", "No new version yet") if manual else None
             elif error is None:
-                self.update = version if is_newer(version, VERSION) else None
-                self.update_note = text.t(f"새 버전 {version}", f"Version {version} is available") if self.update else text.t("최신 버전", "Up to date")
+                self._release = found if is_newer(found.version, VERSION) else None
+                self.update = self._release and found.version
+                self.update_note = text.t(f"새 버전 {found.version}", f"Version {found.version} is available") if self.update else text.t("최신 버전", "Up to date")
+                if self.update and found.zip and self.settings.autoUpdate and not updates.Folder().is_refused(found.version):
+                    return self._get_update(False)
             elif manual:
                 self.update_note = text.t("업데이트 확인 실패: ", "Update check failed: ") + text.message(str(error))
             self.changed.emit()
-        self.background(latest_version, done)
+        self.background(updates.latest, done)
 
-    def open_release(self): webbrowser.open(RELEASES)
+    def install_update(self):
+        """The button: now, although someone is looking."""
+        if self.updating == "ready":
+            self._asked_for = True
+            self._install_when_idle()
+        elif not self.updating and self._release:
+            if not self._release.zip:
+                return webbrowser.open(GUIDE)
+            self._get_update(True)
+
+    def _get_update(self, asked_for):
+        release = self._release
+        self.updating, self._asked_for = "getting", asked_for
+        self.update_note = text.t(f"새 버전 {release.version} 받는 중…", f"Getting version {release.version}…")
+        self.changed.emit()
+
+        def done(_, error):
+            if error is None:
+                self.updating = "ready"
+                self.update_note = text.t(f"새 버전 {release.version}: 창을 닫으면 바뀌어요", f"Version {release.version} goes in when this closes")
+                self._install_when_idle()
+            else:
+                self.updating = None
+                self.update_note = text.t("업데이트 실패: ", "Update failed: ") + text.message(str(error))
+            self.changed.emit()
+        self.background(lambda: updates.Folder().prepare(release), done)
+
+    def _install_when_idle(self):
+        """Never while someone is looking, as on the Mac."""
+        if self.quitting or self.updating != "ready":
+            return
+        if not (self._asked_for or self.settings.autoUpdate):
+            self.updating = None  # switched off meanwhile; the button stays
+            return self.changed.emit()
+        if not (self._asked_for or self.may_restart()):
+            return QTimer.singleShot(20_000, self._install_when_idle)
+        try:
+            updates.hand_over()
+        except OSError as e:
+            self.updating, self.update_note = None, text.t("업데이트 실패: ", "Update failed: ") + str(e.strerror)
+            return self.changed.emit()
+        self.restart()
 
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"

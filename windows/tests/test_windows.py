@@ -429,6 +429,44 @@ def test_nobody_folds_it():
     spin(0.1)
 
 
+def test_update_waits():
+    """An update does not go in under someone's hands, and can be asked for."""
+    st = x.store
+    x.popover.close_()
+    assert st.may_restart() and st.restart == x.quit
+    x.show_popover()
+    spin(0.1)
+    assert not st.may_restart()
+    asked = []
+    st.install_update, st.update = lambda: asked.append(1), "99.0"
+    try:
+        x.popover.panel.refresh()
+        spin()
+        click(x.popover.panel, "업데이트" if A.text.KOREAN else "Update")
+        assert asked == [1]
+        st.updating = "getting"
+        x.popover.panel.refresh()
+        spin()
+        assert not any(str(h[6]) in ("업데이트", "Update") for h in x.popover.panel.hits)
+    finally:
+        del st.install_update
+        st.update = st.updating = None
+    x.popover.close_()
+    spin(0.3)
+    st.states["codex"].connection, was = ("connecting", None, None), st.states["codex"].connection
+    assert not st.may_restart(), "a sign-in is open in the browser"
+    st.states["codex"].connection = was
+    s.floating = True
+    spin(0.2)
+    f.hovering = False
+    assert st.may_restart()
+    f.panel.open_settings()
+    assert not st.may_restart()
+    f.panel.close_settings()
+    s.floating = False
+    spin(0.1)
+
+
 def test_broken_settings():
     folder = Path(tempfile.mkdtemp())
     for content in ("{", "[]", '{"menuBarStyle": 5, "floatPlace": "x", "floatOpacity": "a", "showHouse": null}'):

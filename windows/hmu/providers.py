@@ -15,7 +15,7 @@ from pathlib import Path
 from . import models, text
 from .local import CLAUDE, HOME, NO_WINDOW, write_atomic
 
-VERSION = "2.8.1"
+VERSION = "2.8.1.1"
 AGENT = f"Howmuchusage/{VERSION} (Windows usage viewer)"
 USAGE = "https://api.anthropic.com/api/oauth/usage"
 PROFILE = "https://api.anthropic.com/api/oauth/profile"
@@ -429,24 +429,10 @@ class Codex:
 
 
 # The version for Windows has its own file: a release for the Mac alone is no
-# news here. The Mac app installs new versions by itself; here it only says
-# that there is one. Keep windows/latest.json and VERSION the same.
+# news here. `release.py` writes it, and the zip it names. See update.py.
 MANIFEST = "https://raw.githubusercontent.com/LarryMooon/howmuchusage/main/windows/latest.json"
-RELEASES = "https://github.com/LarryMooon/howmuchusage/releases/latest"
-
-
-def latest_version():
-    """None while nothing has been published there."""
-    status, data, _ = _http(MANIFEST, {})
-    if status == 404:
-        return None
-    try:
-        version = json.loads(data)["version"] if status == 200 else None
-        if version and all(p.isdigit() for p in version.split(".")):
-            return version
-    except (ValueError, KeyError, TypeError, AttributeError):
-        pass
-    raise Problem("failing", f"HTTP {status}")
+DOWNLOADS = "https://raw.githubusercontent.com/LarryMooon/howmuchusage/main/Downloads/"
+GUIDE = "https://github.com/LarryMooon/howmuchusage#windows"
 
 
 def is_newer(a, b): return [int(x) for x in a.split(".")] > [int(x) for x in b.split(".")]

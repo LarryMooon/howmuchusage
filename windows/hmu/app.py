@@ -370,6 +370,7 @@ class App(QObject):
         for keys, action in (("Ctrl+R", self.store.refresh_now), ("Ctrl+Q", self.quit), ("Esc", self._escape)):
             QShortcut(QKeySequence(keys), self.popover, action)
 
+        self.store.may_restart, self.store.restart = self.nobody_looks, self.quit
         self.store.changed.connect(self.queue)
         settings.changed.connect(self.queue)
         self.figures.moved.connect(self._figures_moved)
@@ -394,6 +395,12 @@ class App(QObject):
             QTimer.singleShot(600, self.show_popover)
         else:
             QTimer.singleShot(4000, self._news_if_due)
+
+    def nobody_looks(self):
+        """An update may go in: no window is open or in use, and no sign-in."""
+        if self.popover.isVisible() or self.news and self.news.isVisible() or any(s.connection[0] == "connecting" for s in self.store.states.values()):
+            return False
+        return not self.floating.in_use
 
     def quit(self):
         self.store.shutdown()
