@@ -13,7 +13,7 @@ let arguments = Array(CommandLine.arguments.dropFirst())
 let wantsJSON = arguments.contains("--json")
 let wantsRaw = arguments.contains("--raw")
 let target = arguments.first { !$0.hasPrefix("--") } ?? "all"
-let version = "2.7.0-probe"
+let version = "2.8.0-probe"
 
 if target == "activity" {
     let meter = LocalActivityMeter()
@@ -36,8 +36,27 @@ if target == "pals" {
     }
 }
 
+if target == "sessions" {
+    // Counts and states; names stay out of what people may paste elsewhere.
+    let start = Date(), sessions = AgentSessionScanner().scan()
+    print(String(format: "%d sessions in %.0f ms", sessions.count, Date().timeIntervalSince(start) * 1000))
+    for session in sessions { print("\(session.provider.displayName) \(session.state.rawValue), \(session.children.count) subagents\(wantsJSON ? " · \(session.name)" : "")") }
+    exit(0)
+}
+
+if target == "house" {
+    let folder = arguments.dropFirst().first { !$0.hasPrefix("--") } ?? "."
+    do {
+        try HouseSheet.write(to: URL(fileURLWithPath: folder, isDirectory: true))
+        exit(0)
+    } catch {
+        print("could not write the house: \(error)")
+        exit(1)
+    }
+}
+
 guard ["all", "codex", "claude", "local"].contains(target) else {
-    print("usage: howmuchusage-probe [all|codex|claude|local|activity|pals] [--json|--raw]")
+    print("usage: howmuchusage-probe [all|codex|claude|local|activity|pals|house|sessions] [--json|--raw]")
     exit(2)
 }
 

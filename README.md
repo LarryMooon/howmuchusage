@@ -5,6 +5,10 @@ you have left — updated automatically, no matter where you use them (Mac,
 web, iPhone, iPad).
 
 <p align="center">
+  <img src="docs/images/cat-house.gif" alt="Clicking the menu bar item opens the usage with a cat house below it. Sessions arrive as cats, subagents as kittens; cats are petted and chase a laser; dark mode closes the curtains; the popover is dragged out into a small window and dropped back into the menu bar" width="640">
+</p>
+
+<p align="center">
   <img src="docs/images/menubar-pals.png" alt="Howmuchusage pixel pals in the macOS menu bar: Claude 68% and 95% left on the left, a snail for Claude and one for Codex, Codex 0% and 73% left on the right" width="316">
 </p>
 
@@ -65,6 +69,13 @@ existing copy and check the release source.
   - Claude per-model weekly caps (for example *Weekly · Fable*),
   - Claude cloud session credits (`$235.28 of $250 left · expires in …`),
   - Codex credits when the account has them.
+- **Cat house**, in the popover: every Claude Code and Codex session on this Mac
+  is a cat, and its running subagents are kittens. Only local session files are
+  read, never the conversation. Sessions on other devices do not show here
+  (their usage does). Turn it off in Settings.
+- **Floating window**: drag the title out of the popover for a window that stays
+  on top. It can be see-through and folds down to one line; the menu bar keeps an
+  icon. Drop it on the menu bar to put it back.
 - **Silhouette** and **Line art** (Settings › Style): smooth animals that sit,
   walk and run with your activity. The solid part of the body is the 5-hour
   limit, the ground line the week; without a 5-hour limit the body is the week

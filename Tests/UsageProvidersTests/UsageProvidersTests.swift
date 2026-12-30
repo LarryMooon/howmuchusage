@@ -1102,3 +1102,65 @@ final class AppUpdaterTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: target.appendingPathComponent("marker"), encoding: .utf8), "old")
     }
 }
+
+final class AgentSessionScannerTests: XCTestCase {
+    private var root: URL!
+    private var claude: URL { root.appendingPathComponent("claude") }
+    private var codex: URL { root.appendingPathComponent("codex/sessions") }
+
+    override func setUpWithError() throws { root = try temporaryDirectory() }
+
+    private func write(_ text: String, _ path: String, age: TimeInterval = 0) throws {
+        let file = root.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: file)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-age)], ofItemAtPath: file.path)
+    }
+
+    private func scan() -> [AgentSession] {
+        AgentSessionScanner(claudeHome: claude, codexSessions: codex, isAlive: { $0 != 404 }).scan().sorted { $0.id < $1.id }
+    }
+
+    func testClaudeSessionsAndTheirRunningSubagents() throws {
+        let started = Int(Date().addingTimeInterval(-3_000).timeIntervalSince1970 * 1000)
+        func status(_ pid: Int, _ id: String, _ rest: String) -> String { #"{"pid":\#(pid),"sessionId":"\#(id)","startedAt":\#(started),\#(rest)}"# }
+        try write(status(1, "a", #""cwd":"/Users/me/My Project","name":"Director","status":"busy""#), "claude/sessions/1.json")
+        try write(status(2, "b", #""cwd":"/Users/me/Other","status":"idle""#), "claude/sessions/2.json")
+        try write(status(3, "c", #""cwd":"/Users/me/Third","status":"busy","waitingFor":"permission""#), "claude/sessions/3.json")
+        try write(status(404, "gone", #""cwd":"/Users/me/Gone","status":"busy""#), "claude/sessions/404.json")
+        try write("not json, and secret", "claude/sessions/1.abc.key")
+        try write("{broken", "claude/sessions/9.json")
+        let agents = "claude/projects/-Users-me-My-Project/a/subagents/"
+        for (name, meta, age) in [("agent-1", #"{"description":"Draw rain"}"#, 5.0), ("agent-2", #"{"description":"Done","finished":true}"#, 5),
+                                  ("agent-3", #"{"description":"Interrupted long ago"}"#, 2_000), ("agent-4", #"{"description":"Older than the process"}"#, 9_000),
+                                  ("workflows/w/agent-5", #"{"agentType":"Explore"}"#, 5)] {
+            try write("{}", agents + name + ".jsonl", age: age)
+            try write(meta, agents + name + ".meta.json")
+        }
+        let found = scan()
+        XCTAssertEqual(found.map(\.id), ["a", "b", "c"])
+        XCTAssertEqual(found.map(\.name), ["Director", "Other", "Third"])
+        XCTAssertEqual(found.map(\.project), ["My Project", "Other", "Third"])
+        XCTAssertEqual(found.map(\.state), [.working, .resting, .waiting])
+        XCTAssertEqual(Set(found[0].children.map(\.title)), ["Draw rain", "Explore"])
+    }
+
+    func testCodexTurnsAndSubagents() throws {
+        func log(_ id: String, _ folder: String, _ source: String, _ events: [String]) -> String {
+            ([#"{"type":"session_meta","payload":{"id":"\#(id)","cwd":"\#(folder)","source":\#(source)}}"#] + events.map { #"{"type":"event_msg","payload":{"type":"\#($0)"}}"# }).joined(separator: "\n") + "\n"
+        }
+        let child = #"{"subagent":{"thread_spawn":{"parent_thread_id":"a","agent_nickname":"Scout"}}}"#
+        try write(log("a", "/Users/me/Factory", #""vscode""#, ["task_started", "task_complete", "task_started"]), "codex/sessions/2026/12/30/a.jsonl")
+        try write(log("b", "/Users/me/Done", #""exec""#, ["task_started", "task_complete"]), "codex/sessions/2026/12/30/b.jsonl", age: 600)
+        try write(log("c", "/private/var/folders/x", #""exec""#, ["task_started"]), "codex/sessions/2026/12/30/c.jsonl", age: 1_800)
+        try write(log("k", "/Users/me/Factory", child, ["task_started"]), "codex/sessions/2026/12/30/k.jsonl")
+        try write(log("old", "/Users/me/Old", #""exec""#, ["task_started"]), "codex/sessions/2026/12/29/old.jsonl", age: 9_000)
+        let found = scan()
+        XCTAssertEqual(found.map(\.id), ["a", "b", "c"])
+        XCTAssertEqual(found.map(\.name), ["Factory", "Done", "Codex"])
+        XCTAssertEqual(found.map(\.state), [.working, .resting, .resting], "a turn that went quiet is over")
+        XCTAssertEqual(found[0].children.map(\.title), ["Scout"])
+    }
+
+    func testNothingThereIsNoError() { XCTAssertEqual(scan(), []) }
+}

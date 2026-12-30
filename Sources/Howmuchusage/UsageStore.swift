@@ -64,7 +64,18 @@ final class UsageStore: ObservableObject {
     @Published private(set) var activityLevel: [Provider: Int] = [:]
     /// Until when Claude counts usage half for this account; nil without the offer.
     @Published private(set) var doubleUsageEnd: Date?
-    private let activityMeter = LocalActivityMeter()
+    /// Claude Code and Codex sessions of this Mac, for the cat house and the
+    /// kittens in the menu bar.
+    @Published private(set) var sessions: [AgentSession] = []
+    /// The house is on screen: look more often.
+    func houseShown() { checkSessions() }
+    private let sessionScanner = AgentSessionScanner()
+    private var sessionTimer: Timer?
+    private var sessionTurn = 0
+    private var scanningSessions = false
+    /// The levels only ask for a few thousand tokens a minute, which the last
+    /// 128 KB of a log show; reading more kept a core busy with big sessions.
+    private let activityMeter = LocalActivityMeter(tailBytes: 131_072)
     private var measureActivity = false
 
     let settings: AppSettings
@@ -123,6 +134,12 @@ final class UsageStore: ObservableObject {
 
         clock = repeatingTimer(interval: 15) { [weak self] in self?.now = Date() }
         activityTimer = repeatingTimer(interval: 10) { [weak self] in self?.checkLocalActivity() }
+        checkSessions()
+        sessionTimer = repeatingTimer(interval: 2) { [weak self] in
+            guard let self else { return }
+            self.sessionTurn += 1
+            if HouseCanvas.isAnyVisible || self.sessionTurn % 3 == 0 { self.checkSessions() }
+        }
 
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification,
@@ -500,6 +517,11 @@ final class UsageStore: ObservableObject {
     /// `-HMUActivity 0|1|2` holds the pals at rest, walking or running, for a check.
     private static let shownActivity = UserDefaults.standard.string(forKey: "HMUActivity").flatMap(Int.init)
 
+    /// A session can work for minutes without writing a token.
+    private func isWorking(_ provider: Provider) -> Bool {
+        settings.menuBarStyle.runnerLook != nil && sessions.contains { $0.provider == provider && $0.state == .working }
+    }
+
     /// What a pixel pal shows for a service: remaining quota of the two
     /// headline rows; a used-up or paused limit sleeps, no value waits.
     func palMood(for provider: Provider) -> (mood: PalMood, stale: Bool) {
@@ -507,8 +529,25 @@ final class UsageStore: ObservableObject {
             return (PalMood(session: 0, weekly: 0, waiting: true), false)
         }
         let lines = UsageDisplay.headlineLines(for: snapshot, freshness: freshness, now: now)
-        let mood = PalMood(snapshot: snapshot, freshness: freshness, now: now, activity: Self.shownActivity ?? activityLevel[provider] ?? 0)
+        let mood = PalMood(snapshot: snapshot, freshness: freshness, now: now, activity: Self.shownActivity ?? max(activityLevel[provider] ?? 0, isWorking(provider) ? 1 : 0))
         return (mood, lines.contains { $0.level == .stale })
+    }
+
+    /// Subagents a service is running right now.
+    func kittens(for provider: Provider) -> Int {
+        sessions.filter { $0.provider == provider }.map(\.children.count).reduce(0, +)
+    }
+
+    private func checkSessions() {
+        guard !scanningSessions, settings.showHouse || settings.floating || settings.menuBarStyle.runnerLook != nil else { return }
+        scanningSessions = true
+        let scanner = sessionScanner
+        Task { [weak self] in
+            let found = await Task.detached(priority: .utility) { scanner.scan() }.value
+            guard let self else { return }
+            self.scanningSessions = false
+            if found != self.sessions { self.sessions = found }
+        }
     }
 
     // MARK: - Local sources

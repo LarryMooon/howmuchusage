@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreText
 import Foundation
 
 /// Worn on some days or hours.
@@ -46,10 +47,13 @@ public struct RunnerPicture: Hashable, Sendable {
         public var pose: RunnerPose
         public var earTwitch: Bool
         public var stale: Bool
+        /// Running subagents: little ones riding on the back, so the item
+        /// never gets wider.
+        public var kittens: Int
 
-        public init(provider: Provider, kind: RunnerKind, mood: PalMood, pose: RunnerPose, earTwitch: Bool = false, stale: Bool = false) {
+        public init(provider: Provider, kind: RunnerKind, mood: PalMood, pose: RunnerPose, earTwitch: Bool = false, stale: Bool = false, kittens: Int = 0) {
             self.provider = provider; self.kind = kind; self.mood = mood; self.pose = pose
-            self.earTwitch = earTwitch; self.stale = stale
+            self.earTwitch = earTwitch; self.stale = stale; self.kittens = kittens
         }
     }
 
@@ -150,8 +154,9 @@ public struct RunnerPicture: Hashable, Sendable {
             if figure.stale { context.setAlpha(0.6) }
             Runners.draw(.init(kind: figure.kind, look: look, provider: figure.provider, darkBar: darkBar), mood: figure.mood,
                          pose: figure.pose, earTwitch: figure.earTwitch, costume: costume, in: context)
+            if figure.kittens > 0 { drawKittens(figure, darkBar: darkBar, mirrored: slot == 1, in: context) }
             let head = Runners.skeleton(figure.pose).head
-            if figure.mood.unlimited && !figure.mood.sleeping {
+            if figure.mood.unlimited && !figure.mood.sleeping && figure.kittens == 0 {
                 Props.infinity(CGPoint(x: 9, y: 4 + (float % 2 == 0 ? 0 : 0.6)), in: context)
             }
             if mine {
@@ -170,6 +175,48 @@ public struct RunnerPicture: Hashable, Sendable {
             if figure.mood.waiting { Props.question(CGPoint(x: left + (slot == 0 ? 10 : 30), y: 3), ink, in: context) }
         }
         props(u, time: time, near: near, in: context)
+    }
+
+    /// Up to three, two on the back and one on top. From four on a number
+    /// takes the top place: above it the menu bar ends.
+    private func drawKittens(_ figure: Figure, darkBar: Bool, mirrored: Bool, in context: CGContext) {
+        let s = Runners.skeleton(figure.pose), size: CGFloat = 0.45, seated = figure.pose.move == .sit
+        func back(_ t: CGFloat) -> CGPoint {
+            let m = 1 - t, bend = CGPoint(x: (s.hip.x + s.chest.x) / 2, y: (s.hip.y + s.chest.y) / 2 - s.arch * 2)
+            let x = m * m * s.hip.x + 2 * m * t * bend.x + t * t * s.chest.x, y = m * m * s.hip.y + 2 * m * t * bend.y + t * t * s.chest.y
+            return CGPoint(x: x, y: y - (s.hipR + (s.chestR - s.hipR) * t) * 0.9 + 0.8)
+        }
+        let low = seated ? CGPoint(x: 9.6, y: 12.6) : back(0.62), next = seated ? CGPoint(x: 4.6, y: 20) : back(0.02)
+        let places = [low, CGPoint(x: next.x - (seated ? 0 : 1.6), y: next.y), CGPoint(x: (low.x + next.x) / 2 - 0.4, y: min(low.y, next.y) - (seated ? 0 : 4.8))]
+            // The menu bar ends just above; ears must not be cut off.
+            .map { CGPoint(x: $0.x, y: max($0.y, 9.2)) }
+        let shown = figure.kittens > 3 ? 2 : figure.kittens
+        for i in (0..<shown).reversed() {
+            var mood = PalMood(session: 100, weekly: 100, blinking: (figure.pose.step + i * 3) % 11 == 0)
+            mood.sleeping = figure.mood.sleeping
+            let pose = RunnerPose(move: .loaf, step: (figure.pose.step + i * 4) % RunnerPose.steps(.loaf))
+            context.saveGState()
+            context.translateBy(x: places[i].x, y: places[i].y); context.scaleBy(x: size, y: size); context.translateBy(x: -17, y: -20)
+            let style = Runners.Style(kind: figure.kind, look: look, provider: figure.provider, darkBar: darkBar)
+            // Cut the mother away under her young: her outline must not run
+            // through them, and white on white needs a gap to be seen.
+            context.saveGState(); context.setBlendMode(.clear); context.setLineWidth(look == .line ? 0.1 : 3); context.setLineJoin(.round)
+            for path in Runners.parts(figure.kind, pose).near { context.addPath(path); context.drawPath(using: .fillStroke) }
+            context.restoreGState()
+            Runners.draw(style, mood: mood, pose: pose, in: context)
+            context.restoreGState()
+        }
+        guard figure.kittens > shown else { return }
+        let text = "+\(figure.kittens - shown)" as CFString, font = CTFontCreateUIFontForLanguage(.emphasizedSystem, 6.2, nil)!
+        let line = CTLineCreateWithAttributedString(CFAttributedStringCreate(nil, text, [kCTFontAttributeName: font, kCTForegroundColorAttributeName: Runners.color(0xFFFFFF)] as CFDictionary))
+        let width = CTLineGetTypographicBounds(line, nil, nil, nil), box = CGRect(x: 0.4, y: 0, width: width + 4.4, height: 7.6)
+        context.setFillColor(Runners.color(figure.provider == .claude ? 0xF07A22 : 0x2F8FD8))
+        context.addPath(CGPath(roundedRect: box, cornerWidth: 3.8, cornerHeight: 3.8, transform: nil)); context.fillPath()
+        context.saveGState()
+        // Digits read left to right on both sides, and Core Text counts up.
+        context.translateBy(x: mirrored ? box.maxX - 2.2 : box.minX + 2.2, y: box.maxY - 1.7); context.scaleBy(x: mirrored ? -1 : 1, y: -1)
+        context.textMatrix = .identity; context.textPosition = .zero; CTLineDraw(line, context)
+        context.restoreGState()
     }
 
     private func props(_ u: CGFloat, time: CGFloat, near: CGFloat, in context: CGContext) {
@@ -215,7 +262,7 @@ public struct RunnerPicture: Hashable, Sendable {
 }
 
 /// Small things around the animals.
-private enum Props {
+enum Props {
     static func dot(_ c: CGPoint, _ r: CGFloat, _ rgb: UInt32, alpha: CGFloat = 1, in context: CGContext) {
         context.setFillColor(Runners.color(rgb, alpha))
         context.fillEllipse(in: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
@@ -261,6 +308,20 @@ private enum Props {
                                        CGPoint(x: o.x - size / 2, y: o.y + size / 2), CGPoint(x: o.x + size / 2, y: o.y + size / 2)])
             context.strokePath()
         }
+    }
+
+    /// One Z of a given size.
+    static func snore(_ c: CGPoint, _ size: CGFloat, _ color: CGColor, in context: CGContext) {
+        context.setStrokeColor(color); context.setLineWidth(0.95); context.setLineCap(.round); context.setLineJoin(.round)
+        context.addLines(between: [CGPoint(x: c.x - size / 2, y: c.y - size / 2), CGPoint(x: c.x + size / 2, y: c.y - size / 2),
+                                   CGPoint(x: c.x - size / 2, y: c.y + size / 2), CGPoint(x: c.x + size / 2, y: c.y + size / 2)])
+        context.strokePath()
+    }
+
+    static func exclaim(_ c: CGPoint, _ color: CGColor, in context: CGContext) {
+        context.setStrokeColor(color); context.setLineWidth(1.8); context.setLineCap(.round)
+        context.move(to: CGPoint(x: c.x, y: c.y - 4)); context.addLine(to: CGPoint(x: c.x, y: c.y)); context.strokePath()
+        context.setFillColor(color); context.fillEllipse(in: CGRect(x: c.x - 1, y: c.y + 2, width: 2, height: 2))
     }
 
     static func question(_ c: CGPoint, _ ink: UInt32, in context: CGContext) {
@@ -335,9 +396,10 @@ public struct RunnerStage {
         public var kind: RunnerKind
         public var mood: PalMood
         public var stale: Bool
+        public var kittens: Int
 
-        public init(provider: Provider, kind: RunnerKind, mood: PalMood, stale: Bool) {
-            self.provider = provider; self.kind = kind; self.mood = mood; self.stale = stale
+        public init(provider: Provider, kind: RunnerKind, mood: PalMood, stale: Bool, kittens: Int = 0) {
+            self.provider = provider; self.kind = kind; self.mood = mood; self.stale = stale; self.kittens = kittens
         }
     }
 
@@ -392,7 +454,8 @@ public struct RunnerStage {
         }
         guard scene == nil, now >= nextScene else { return }
         nextScene = now.addingTimeInterval(random(30...60))
-        guard actors.count == 2, awake else { return }
+        // With little ones on her back she keeps walking.
+        guard actors.count == 2, awake, actors.allSatisfy({ $0.kittens == 0 }) else { return }
         let day = calendar.dateComponents([.month, .day], from: now)
         if day.month == 1, day.day == 1, random(0...1) < 0.6 { return play(.fireworks, actor: 0, now: now) }
         let lead = random(0...1) < 0.5 ? 0 : 1
@@ -415,13 +478,17 @@ public struct RunnerStage {
             if mood.sleeping { pose = step(.sleep, every: 8) }
             else if mood.waiting { pose = step(.sit, every: 8) }
             else if mood.activity == 2 { pose = step(.run, every: 1) }
-            else if mood.activity == 1 { pose = step(.walk, every: 2) }
-            // Resting: sit for a while, then settle down like a loaf of bread.
-            else { pose = step((clock / 450) % 2 == 0 ? .sit : .loaf, every: 4) }
+            else if mood.activity == 1 || actor.kittens > 0 { pose = step(.walk, every: 2) }
+            // Resting: a little of everything, half a minute each.
+            else {
+                let turn = [RunnerPose.Move.sit, .groom, .loaf, .sit, .belly, .loaf][(clock / 300) % 6]
+                pose = step(turn, every: turn == .groom ? 2 : 4)
+            }
             mood.blinking = !still && !mood.sleeping && (clock / 2 + index * 11) % 23 == 0
             mood.frame = 0; mood.activity = 0
             return RunnerPicture.Figure(provider: actor.provider, kind: actor.kind, mood: mood, pose: pose,
-                                        earTwitch: !still && !mood.sleeping && (clock / 2 + 7) % 61 == 0, stale: actor.stale)
+                                        earTwitch: !still && !mood.sleeping && (clock / 2 + 7) % 61 == 0, stale: actor.stale,
+                                        kittens: mood.waiting ? 0 : actor.kittens)
         }
         if actors.contains(where: { $0.mood.unlimited || $0.mood.sleeping }) { picture.float = (clock / 8) % 6 }
         if let scene, !still {
