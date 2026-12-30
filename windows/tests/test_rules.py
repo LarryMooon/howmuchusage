@@ -1,0 +1,252 @@
+"""Usage rules, logins and the statusline hint. Nothing here touches the
+network or the real settings. Run: python -X utf8 test_rules.py"""
+import json
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from hmu import local, models as M, providers as P, text  # noqa: E402
+
+NOW = 1_798_000_000.0
+W = M.Window
+
+
+def snap(used, resets=NOW + 9000, source="claudeOAuth", at=NOW, weekly=20, **k):
+    return M.Snapshot("claude", [W("session", used, resets, 300), W("weekly", weekly, NOW + 4e5, 10080)], source, at, **k)
+
+
+def test_merging():
+    a = snap(50, plan="Max")
+    old = snap(40, source="claudeStatusline", at=NOW + 60)
+    assert M.merged(a, old) is a, "a lower passive value for the same window is old news"
+    up = M.merged(a, snap(55, source="claudeStatusline", at=NOW + 60))
+    assert up.session.used == 55 and up.plan == "Max"
+    reset = M.merged(a, snap(3, at=NOW + 60))
+    assert reset.session.used == 3 and reset.early, "the account query may lower it"
+    assert M.merged(reset, snap(52, source="claudeStatusline", at=NOW + 90)) is reset
+    assert M.merged(a, snap(1, NOW + 27000, "claudeStatusline", NOW + 60)).session.used == 1, "a new window"
+    assert M.Snapshot.from_json(json.loads(json.dumps(reset.to_json()))) == reset
+
+
+def test_lines():
+    assert W("session", 90.4).remaining == 10 and M.level_for(10) == "warning" and M.level_for(5) == "critical"
+    paused = M.headline_lines(snap(10, weekly=100), "live", NOW)
+    assert paused[0].paused and paused[0].level == "critical" and paused[1].remaining == 0
+    assert M.mood_for(snap(10, weekly=100), "live", NOW, 1).sleeping
+    only = M.Snapshot("claude", [W("weekly", 30, NOW + 9e4, 10080)], "claudeOAuth", NOW)
+    assert only.has_no_session and M.headline_lines(only, "live", NOW)[0].unlimited
+    just = M.line_for(W("session", 99, NOW - 60, 300), "live", NOW)
+    assert just.remaining == 100 and just.approximate
+    assert M.line_for(W("session", 99, NOW - 600, 300), "live", NOW).remaining is None
+    assert [M.freshness(NOW - s, NOW, 360) for s in (360, 361, 901)] == ["live", "recent", "stale"]
+
+
+def test_polling():
+    p, poll = M.POLICIES["claude"], M.Poll(attempt=NOW)
+    poll.failure(NOW, 300)
+    assert p.next_delay(poll, NOW) == 300
+    assert all(p.scheduled(300, poll, NOW + 20, NOW, u) > 300 for u in (0, 0.5, 1)), "never asks before it may"
+    assert p.manual_wait(poll, NOW + 100) == 200
+    poll = M.Poll()
+    waits = []
+    for _ in range(8):
+        poll.failure(NOW)
+        waits.append(p.next_delay(poll, NOW))
+    assert waits == [45, 60, 120, 240, 480, 900, 900, 900]
+    poll.success(NOW, True)
+    assert p.next_delay(poll, NOW) == 180 and p.next_delay(poll, NOW + 700) == 240 and p.next_delay(poll, NOW + 1900) == 300
+    assert p.scheduled(240, poll, NOW + 100, NOW, 0.5) == 105, "right after a reset"
+
+
+def test_claude_answer():
+    s = M.parse_claude({
+        "five_hour": {"utilization": 12, "resets_at": "2026-12-30T10:00:00.123456789+00:00"}, "seven_day": {"utilization": 30, "resets_at": None},
+        "seven_day_opus": {"utilization": 7}, "spend": {"utilization": 99}, "extra_usage": {"is_enabled": True, "utilization": 4.4},
+        "limits": [{"kind": "session", "percent": 13, "resets_at": 1798625400}, {"kind": "weekly_scoped", "percent": 5, "scope": {"model": {"display_name": "Fable"}}}],
+        "grant": {"limit_dollars": 100, "remaining_dollars": 25}}, "Max", NOW)
+    assert [(w.kind, w.name, w.used) for w in s.windows] == [("session", "", 13), ("weekly", "", 30), ("model", "Fable", 5), ("model", "Opus", 7)], s.windows
+    assert s.credits[0].remaining == 25 and "4%" in s.notes[0]
+    for bad in ({}, [], {"five_hour": {"utilization": True}}):
+        try:
+            M.parse_claude(bad, None, NOW)
+            assert False, bad
+        except ValueError:
+            pass
+
+
+def test_offer():
+    t = M.PROMO_START + 5
+    who = lambda kind, at: {"account": {"created_at": at}, "organization": {"organization_type": kind, "subscription_created_at": at, "subscription_status": "active"}}  # noqa: E731
+    assert M.double_usage_end(who("claude_team", "2026-01-01T00:00:00Z"), t) == M.PROMO_END
+    assert M.double_usage_end(who("claude_max", "2026-12-23T00:00:00Z"), t) is None
+    assert M.double_usage_end(who("claude_enterprise", "2026-01-01T00:00:00Z"), t) is None
+    assert M.double_usage_end(who("claude_team", "2026-01-01T00:00:00Z"), M.PROMO_END) is None
+
+
+def test_codex():
+    s = M.parse_codex({"primary": {"usedPercent": 10, "windowDurationMins": 300, "resetsAt": NOW}, "secondary": {"usedPercent": 20, "windowDurationMins": 43200}, "planType": "prolite"}, {}, NOW)
+    assert [(w.kind, w.name) for w in s.windows] == [("session", ""), ("other", "30d")] and s.plan == "Pro Lite"
+    row = lambda sec, used: json.dumps({"timestamp": f"2026-12-20T00:00:{sec:02}Z", "payload": {"rate_limits": {"primary": {"used_percent": used, "window_minutes": 300, "resets_in_seconds": 60}}}}).encode()  # noqa: E731
+    s = M.parse_codex_log(b"\n".join([row(1, 5), b'{"rate_limits" broken', row(9, 8)]))
+    assert s.session.used == 8 and s.session.resets == s.observed + 60
+
+
+def login(token, refresh="r1", minutes=60):
+    return json.dumps({"claudeAiOauth": {"accessToken": token, "refreshToken": refresh, "expiresAt": int((time.time() + minutes * 60) * 1000), "subscriptionType": "team"}, "other": {"keep": 1}})
+
+
+def with_server(answers, run):
+    """`answers(url, token, body)` stands in for the servers."""
+    asked, real = [], P._http
+
+    def http(url, headers, body=None):
+        asked.append((url, headers.get("Authorization", "")[7:], body))
+        return answers(*asked[-1])
+    P._http = http
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            run(Path(folder) / "login.json", asked)
+    finally:
+        P._http = real
+
+
+GOOD = json.dumps({"five_hour": {"utilization": 1}, "seven_day": {"utilization": 2}}).encode()
+
+
+def test_logins():
+    def rotated(file, asked):
+        file.write_text(login("old"))
+        c = P.Claude(file)
+        assert c.read().plan == "Team"
+        file.write_text(login("new"))  # Claude Code replaced it
+        c.login.token = "stale"
+        assert c.read() and [a[1] for a in asked][-2:] == ["stale", "new"]
+    with_server(lambda u, t, b: (200, GOOD, None) if t in ("old", "new") else (429, b"", "0"), rotated)
+
+    def limited(file, asked):
+        file.write_text(login("a"))
+        try:
+            P.Claude(file).read()
+            assert False
+        except P.Problem as e:
+            assert e.kind == "limited" and e.retry_after == 300 and len(asked) == 1
+    with_server(lambda u, t, b: (429, b"", "0"), limited)
+
+    def expired(file, asked):
+        file.write_text(login("a", minutes=-5))
+        try:
+            P.Claude(file).read()
+            assert False
+        except P.Problem as e:
+            assert e.kind == "expired" and not asked, "renewal is off by default"
+    with_server(lambda u, t, b: (200, GOOD, None), expired)
+
+    def renewed(file, asked):
+        file.write_text(login("a", minutes=-5))
+        assert P.Claude(file, auto_refresh=True).read()
+        saved = json.loads(file.read_text())
+        assert saved["claudeAiOauth"]["accessToken"] == "fresh" and saved["claudeAiOauth"]["refreshToken"] == "r2" and saved["other"] == {"keep": 1}
+        assert asked[0][0] == P.RENEW and not asked[0][1] and asked[1][1] == "fresh"
+    with_server(lambda u, t, b: (200, json.dumps({"access_token": "fresh", "refresh_token": "r2", "expires_in": 3600}).encode(), None) if u == P.RENEW else (200, GOOD, None), renewed)
+    for broken, kind in (("{", "relogin"), (json.dumps({"claudeAiOauth": {"accessToken": ""}}), "signedOut")):
+        try:
+            P.Login(broken)
+            assert False
+        except P.Problem as e:
+            assert e.kind == kind
+
+
+def test_redirects():
+    import http.server
+    import threading
+    hits = []
+
+    class Server(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            hits.append(self.path)
+            self.send_response(302)
+            self.send_header("Location", "/elsewhere")
+            self.end_headers()
+
+        def log_message(self, *_): pass
+    s = http.server.HTTPServer(("127.0.0.1", 0), Server)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    assert P._http(f"http://127.0.0.1:{s.server_port}/a", {"Authorization": "Bearer x"})[0] == 302 and hits == ["/a"], "a login never follows a redirect"
+    s.shutdown()
+
+
+def test_bridge():
+    with tempfile.TemporaryDirectory() as folder:
+        f = Path(folder)
+        settings = f / "settings.json"
+        settings.write_text('{"model": "x", "statusLine": {"type": "command", "command": "echo mine", "padding": 2}}', "utf-8")
+        b = local.Bridge(f / "app", settings)
+        b.install()
+        b.install()  # twice must not lose what was there
+        now = json.loads(settings.read_text("utf-8"))
+        assert b.installed and now["model"] == "x" and now["statusLine"]["padding"] == 2
+        limits = lambda used: json.dumps({"rate_limits": {"five_hour": {"used_percentage": used, "resets_at": NOW + 9000}}}).encode()  # noqa: E731
+        assert b.run(limits(30), NOW).strip() == b"mine"
+        assert b.snapshot().session.used == 30 and b.snapshot().observed == NOW
+        b.run(limits(30), NOW + 50)
+        assert b.snapshot().observed == NOW, "an unchanged value is not newer"
+        b.discard_if_contradicted(snap(2, at=NOW + 60))
+        assert b.snapshot() is None
+        b.uninstall()
+        assert json.loads(settings.read_text("utf-8")) == {"model": "x", "statusLine": {"type": "command", "command": "echo mine", "padding": 2}}
+        assert b.run(limits(30), NOW).decode().strip() == "5h 70% left"
+        settings.write_text("{oops", "utf-8")
+        try:
+            b.install()
+            assert False
+        except ValueError:
+            assert settings.read_text("utf-8") == "{oops", "broken settings stay untouched"
+
+
+def test_bridge_command():
+    """The command as Claude Code runs it, in a shell."""
+    command = local.Bridge().command
+    # Not plain "bash": from a Windows program that is the one of WSL.
+    out = subprocess.run([r"C:\Program Files\Git\bin\bash.exe", "-c", command], input=b"{}", stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+    assert out.returncode == 0 and not out.stderr, out
+
+
+def test_sessions():
+    with tempfile.TemporaryDirectory() as folder:
+        home, id = Path(folder), "abc"
+        (home / "sessions").mkdir()
+        (home / "sessions/1.key").write_text("never read")
+        now = time.time()
+
+        def write(**k): (home / "sessions/1.json").write_text(json.dumps({"sessionId": id, "pid": 1, "cwd": "C:\\work\\house", "startedAt": (now - 50) * 1000, **k}), "utf-8")
+        scan = lambda ok=True: local.SessionScanner(home, home / "codex", lambda pid: ok).scan(now)  # noqa: E731
+        write(status="idle", name="지도")
+        assert [(s.name, s.project, s.state) for s in scan()] == [("지도", "house", "resting")] and scan(False) == []
+        logs = home / "projects/C--work-house" / id / "subagents"
+        logs.mkdir(parents=True)
+        for n, done in (("a", False), ("b", True)):
+            (logs / f"{n}.jsonl").write_text("{}")
+            (logs / f"{n}.meta.json").write_text(json.dumps({"description": "find " + n, "finished": done}))
+        assert [(s.state, [c.title for c in s.children]) for s in scan()] == [("working", ["find a"])]
+        write(status="busy", waitingFor="permission")
+        assert scan()[0].state == "waiting"
+
+
+def test_words():
+    text.KOREAN = True
+    now = time.mktime((2026, 12, 30, 12, 0, 0, 0, 0, -1))
+    assert text.reset_time(now + 3600, now) == "13:00" and text.reset_time(now + 86400, now) == "목 12:00" and text.reset_time(now + 8 * 86400, now) == "1. 7."
+    assert text.duration(90061) == "1일 1시간" and text.age(now - 540, now) == "9분 전"
+    assert text.message("Claude usage request failed (HTTP 500).") == "Claude 사용량 요청 실패 (HTTP 500)"
+    for name in ("SIGNED_OUT", "EXPIRED", "UNAUTHORIZED", "LIMITED", "FORMAT", "NO_CODEX", "CODEX_OUT", "NOT_CONNECTED"):
+        assert text.message(getattr(text, name)) != getattr(text, name)
+
+
+if __name__ == "__main__":
+    for name, test in list(globals().items()):
+        if name.startswith("test_") and (len(sys.argv) < 2 or name[5:] in sys.argv[1:]):
+            test()
+            print("ok", name[5:])
