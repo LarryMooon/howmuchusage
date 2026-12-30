@@ -232,7 +232,7 @@ private struct UsageScreen<Buttons: View, Below: View>: View {
             .padding(.bottom, showHouse ? 4 : margin - 2)
 
             if showHouse {
-                HouseView(sessions: store.sessions, kinds: [.claude: settings.claudeRunner, .codex: settings.codexRunner],
+                HouseView(sessions: store.houseSessions, kinds: settings.houseKinds,
                           look: settings.menuBarStyle.runnerLook ?? .silhouette, still: reduceMotion, width: width, onDrag: houseMoves ? onDrag : nil, onShow: { store.houseShown() })
             }
         }
@@ -338,15 +338,17 @@ struct LimitLine: View {
     var body: some View {
         let minor = model != nil
         HStack(spacing: 8) {
-            HStack(spacing: 4) {
+            HStack(spacing: 3) {
                 Text(model ?? "\(UIText.service(provider)) \(UIText.windowLabel(line.label))")
                     .font(.system(size: minor ? 10 : 12, weight: minor ? .regular : .medium))
                     .foregroundStyle(minor ? .secondary : .primary)
                     .lineLimit(1)
-                if doubledUntil != nil { Text("2x").font(.system(size: 9.5, weight: .bold)).foregroundStyle(.blue) }
-                Spacer(minLength: 0)
+                    .minimumScaleFactor(0.8)
+                    .layoutPriority(1)
+                if doubledUntil != nil { Text("2x").font(.system(size: 9.5, weight: .bold)).foregroundStyle(.blue).fixedSize() }
             }
-            .frame(width: 84)
+            // Wide enough for "Claude 주간 2x" and "코덱스 5시간".
+            .frame(width: 88, alignment: .leading)
             ZStack(alignment: .leading) {
                 GeometryReader { space in
                     let left = line.isPaused ? 0 : CGFloat(line.remainingPercent ?? 0) / 100
@@ -494,7 +496,7 @@ struct SourceLine: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(sourceText)
             if let next = state.nextRefreshAt, next > now {
-                Text(UIText.t("다음 확인 \(UIText.duration(next.timeIntervalSince(now))) 뒤", "Next check in \(UIText.duration(next.timeIntervalSince(now)))"))
+                Text(UIText.t(next.timeIntervalSince(now) < 60 ? "곧 다시 확인" : "\(UIText.duration(next.timeIntervalSince(now))) 뒤 다시 확인", "Next check in \(UIText.duration(next.timeIntervalSince(now)))"))
             }
         }
         .font(.caption2)
@@ -1077,7 +1079,8 @@ enum UIText {
         if calendar.isDate(date, inSameDayAs: now) {
             formatter.setLocalizedDateFormatFromTemplate("HHmm")
         } else if date.timeIntervalSince(now) < 7 * 86_400 {
-            formatter.setLocalizedDateFormatFromTemplate("EEEHHmm")
+            // The Korean template puts the day in brackets.
+            if korean { formatter.dateFormat = "EEE HH:mm" } else { formatter.setLocalizedDateFormatFromTemplate("EEEHHmm") }
         } else {
             formatter.setLocalizedDateFormatFromTemplate("Md")
         }

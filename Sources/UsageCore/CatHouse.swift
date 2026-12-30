@@ -11,6 +11,8 @@ public struct CatHouse {
     public static let size = CGSize(width: 320, height: 190)
     public static let maxAdults = 12
     public static let maxKittens = 6
+    /// Kittens of all mothers together.
+    static let maxLitter = 20
 
     // MARK: Places
 
@@ -121,6 +123,13 @@ public struct CatHouse {
         var rise: CGFloat = 1
 
         var isKitten: Bool { mother != nil }
+        /// Its present step moves it through the air.
+        var isAirborne: Bool {
+            switch script.first {
+            case .hop?, .ride?, .mount?, .dismount?: return true
+            default: return false
+            }
+        }
         /// Still on the way in; nothing else may move it meanwhile.
         var isArriving: Bool { isOutside || !entrance.isEmpty }
         private var isOutside: Bool { x < -4 || x > CatHouse.size.width + 4 }
@@ -288,7 +297,9 @@ public struct CatHouse {
     }
 
     private mutating func updateKittens(of session: AgentSession, kind: RunnerKind, arriving: Bool) {
-        let children = Array(session.children.prefix(Self.maxKittens)), ids = Set(children.map { session.id + "/" + $0.id })
+        // A big swarm would be a carpet of kittens; the menu bar has the number.
+        let others = cats.filter { $0.isKitten && $0.mother != session.id }.count
+        let children = Array(session.children.prefix(max(0, min(Self.maxKittens, Self.maxLitter - others)))), ids = Set(children.map { session.id + "/" + $0.id })
         for i in cats.indices where cats[i].mother == session.id && !ids.contains(cats[i].id) { sendHome(i) }
         guard let mother = cats.first(where: { $0.id == session.id }) else { return }
         for child in children {
@@ -530,6 +541,8 @@ public struct CatHouse {
     /// The ways to make an entrance. Dealt like cards, so the same one does
     /// not come twice in a row.
     enum Entrance: Hashable { case stroll, dash, leap, box, ride(Ride) }
+    /// Nobody stands on the floor above this line.
+    private static let floorTop: CGFloat = 112
     static let entrances: [Entrance] = [.stroll, .dash, .leap, .box] + Ride.allCases.map { .ride($0) }
 
     /// Something a cat came with. It leaves by itself afterwards.
@@ -590,6 +603,7 @@ public struct CatHouse {
         moveToys(dt)
         moveProps(dt)
         matchPairs()
+        for i in cats.indices { bringDown(i) }
         // Mothers first, so kittens follow where she is now.
         for i in cats.indices where !cats[i].isKitten { step(i, dt) }
         for i in cats.indices where cats[i].isKitten { kittenStep(i, dt) }
@@ -701,6 +715,15 @@ public struct CatHouse {
         }
     }
 
+    /// Called away in the middle of a climb, a cat would stand on the wall:
+    /// down to the floor first, then whatever is next.
+    private mutating func bringDown(_ i: Int) {
+        let cat = cats[i]
+        guard cat.layer == nil, cat.y < Self.floorTop, !cat.isAirborne, !cat.riding, !cat.isArriving else { return }
+        cats[i].script.insert(.hop(Stop(at: CGPoint(x: min(300, max(20, cat.x)), y: 150), layer: nil), 10), at: 0)
+        cats[i].elapsed = 0; cats[i].free = cat.isKitten
+    }
+
     // MARK: - Entrances
 
     /// The cat and what it came with move together until it gets off.
@@ -784,7 +807,7 @@ public struct CatHouse {
             if cats[i].elapsed == 0 { cats[i].origin = CGPoint(x: cats[i].x, y: cats[i].y); cats[i].originLift = cats[i].lift }
             cats[i].elapsed += dt
             let k = min(1, cats[i].elapsed / 0.4), side: CGFloat = mother.right ? -1 : 1
-            let end = up ? CGPoint(x: mother.x + side * 2, y: mother.y) : CGPoint(x: mother.x + side * 27, y: mother.y + 2), height: CGFloat = up ? 15.4 : 0
+            let end = up ? CGPoint(x: mother.x + side * 2, y: mother.y) : CGPoint(x: mother.x + side * 27, y: max(150, mother.y + 2)), height: CGFloat = up ? 15.4 : 0
             cats[i].x = cats[i].origin.x + (end.x - cats[i].origin.x) * k; cats[i].y = cats[i].origin.y + (end.y - cats[i].origin.y) * k
             cats[i].lift = cats[i].originLift + (height - cats[i].originLift) * k + sin(k * .pi) * 6
             cats[i].layer = up || k < 0.6 ? mother.depth + 0.4 : nil
@@ -831,6 +854,13 @@ public struct CatHouse {
     }
 
     private mutating func finish(_ i: Int, _ dt: CGFloat) {
+        // Back before it was gone, or never quite unpacked.
+        if cats[i].scale < 1, !cats[i].leaving, !cats[i].isArriving { cats[i].scale = min(1, cats[i].scale + dt * 4) }
+        // Something else came up during a jump: land all the same.
+        if (cats[i].lift != 0 || cats[i].rotation != 0), !cats[i].riding, !cats[i].isAirborne {
+            cats[i].lift = max(0, cats[i].lift - dt * 160)
+            cats[i].rotation = abs(cats[i].rotation) < dt * 6 ? 0 : cats[i].rotation - (cats[i].rotation > 0 ? dt : -dt) * 6
+        }
         if !cats[i].isKitten, cats[i].layer == nil {
             let here = CGPoint(x: cats[i].x, y: cats[i].y)
             if let last = cats[i].trail.last { if hypot(here.x - last.x, here.y - last.y) > 3 { cats[i].trail.append(here) } } else { cats[i].trail = [here] }

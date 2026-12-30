@@ -20,7 +20,7 @@ struct NewsView: View {
                     .help(UIText.t("닫기", "Close"))
                     .accessibilityLabel(UIText.t("닫기", "Close"))
             }
-            HouseView(sessions: store.sessions, kinds: [.claude: settings.claudeRunner, .codex: settings.codexRunner],
+            HouseView(sessions: store.houseSessions, kinds: settings.houseKinds,
                       look: settings.menuBarStyle.runnerLook ?? .silhouette, still: settings.reduceMotion)
                 .padding(.horizontal, -16)
             Text(UIText.t("일하는 세션은 놀고, 쉬는 세션은 자요. 서브에이전트는 아깽이가 되어 따라다녀요. 메뉴바를 누르면 볼 수 있고, 제목을 끌어내면 항상 위에 뜨는 창이 돼요.",

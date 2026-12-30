@@ -533,6 +533,9 @@ final class UsageStore: ObservableObject {
         return (mood, lines.contains { $0.level == .stale })
     }
 
+    /// The sessions of the services shown.
+    var houseSessions: [AgentSession] { sessions.filter { settings.displayMode.providers.contains($0.provider) } }
+
     /// Subagents a service is running right now.
     func kittens(for provider: Provider) -> Int {
         sessions.filter { $0.provider == provider }.map(\.children.count).reduce(0, +)

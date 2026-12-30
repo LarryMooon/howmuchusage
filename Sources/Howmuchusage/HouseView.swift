@@ -82,7 +82,7 @@ final class HouseCanvas: NSView {
 
     func show(_ sessions: [AgentSession], kinds: [Provider: RunnerKind]) {
         // The first list of sessions finds them at home already.
-        let first = self.kinds.isEmpty || self.sessions.isEmpty
+        let first = self.kinds.isEmpty || (self.sessions.isEmpty && !sessions.isEmpty)
         guard first || sessions != self.sessions || kinds != self.kinds else { return }
         self.sessions = sessions; self.kinds = kinds
         // Unseen changes need no entrances.

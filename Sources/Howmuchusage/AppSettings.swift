@@ -145,6 +145,11 @@ final class AppSettings: ObservableObject {
         provider == .claude ? claudeRunner : codexRunner
     }
 
+    /// Who lives in the house: the services shown.
+    var houseKinds: [Provider: RunnerKind] {
+        Dictionary(uniqueKeysWithValues: displayMode.providers.map { ($0, runner(for: $0)) })
+    }
+
     /// The cat house at the bottom of the popover.
     @Published var showHouse: Bool {
         didSet { defaults.set(showHouse, forKey: Key.showHouse) }

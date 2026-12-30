@@ -1109,6 +1109,46 @@ final class CatHouseTests: XCTestCase {
         }
     }
 
+    /// Sessions open, close and change at random while someone clicks around:
+    /// nobody may stay in the air, on the wall, half unpacked or on the way.
+    func testNothingGetsStuckWhateverHappens() {
+        struct Dice: RandomNumberGenerator { var s: UInt64; mutating func next() -> UInt64 { s = s &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407; return s ^ (s >> 29) } }
+        for seed in 1...3 as ClosedRange<UInt64> {
+            var dice = Dice(s: seed), house = CatHouse(seed: seed), all: [AgentSession] = [], clock = 0.0, since: [String: Double] = [:]
+            house.settle([], kinds: kinds, greeting: true)
+            for tick in 0..<8_000 {
+                if tick % 20 == 0 {
+                    switch Int.random(in: 0..<10, using: &dice) {
+                    case 0, 1: all.append(session("s\(tick)", Bool.random(using: &dice) ? .claude : .codex, [.working, .waiting, .resting].randomElement(using: &dice)!))
+                    case 2: if !all.isEmpty { all.remove(at: Int.random(in: 0..<all.count, using: &dice)) }
+                    case 3, 4: if let i = all.indices.randomElement(using: &dice) { all[i].state = [.working, .waiting, .resting].randomElement(using: &dice)! }
+                    case 5, 6: if let i = all.indices.randomElement(using: &dice) { all[i].children = (0..<Int.random(in: 0...9, using: &dice)).map { .init(id: "k\($0)", title: "t") } }
+                    case 7: if tick % 3000 == 0 { all = [] }
+                    default: house.tap(at: CGPoint(x: CGFloat.random(in: -10...330, using: &dice), y: CGFloat.random(in: -10...200, using: &dice)))
+                    }
+                    house.update(all, kinds: kinds)
+                }
+                house.advance(by: 0.05); clock += 0.05
+                XCTAssertEqual(Set(house.cats.map(\.id)).count, house.cats.count)
+                for cat in house.cats {
+                    func lasts(_ what: Bool, _ name: String, _ limit: Double) {
+                        let key = cat.id + name
+                        guard what else { since[key] = nil; return }
+                        let start = since[key] ?? clock
+                        since[key] = start
+                        if clock - start > limit { XCTFail("seed \(seed), \(Int(clock)) s: \(name) \(cat.act), kitten \(cat.isKitten)"); since[key] = clock }
+                    }
+                    lasts((cat.lift > 0.5 || cat.rotation != 0) && !cat.isAirborne && !cat.riding, "in the air", 0.6)
+                    lasts(cat.layer == nil && cat.y < 105 && !cat.isAirborne && !cat.riding, "on the wall", 0.3)
+                    lasts(cat.scale < 1 && !cat.leaving && !cat.isArriving, "too small", 0.6)
+                    lasts(cat.isArriving && !cat.leaving, "arriving", 25)
+                    lasts(cat.leaving, "leaving", 45)
+                }
+            }
+            XCTAssertLessThan(house.sprites(theme: HouseTheme(dark: true, look: .line), scale: 1).count, 200)
+        }
+    }
+
     func testLeavingOrWakingDuringAnEntranceDoesNotStrandTheCat() throws {
         for ride in CatHouse.Ride.allCases {
             var house = CatHouse(seed: 9)
