@@ -35,6 +35,8 @@ def main():
     contents = files()
     version, data = update.version_of(contents), pack(contents)
     name = f"Howmuchusage-{version}-windows.zip"
+    if len(data) > update.MOST_BYTES:
+        sys.exit("Larger than the apps out there accept.")
     target = HERE.parent / "Downloads" / name
     if target.exists() and update.unpack(target.read_bytes()) != update.unpack(data):
         sys.exit(f"{name} exists with other contents. Raise VERSION in hmu/providers.py.")

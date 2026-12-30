@@ -397,8 +397,8 @@ class App(QObject):
             QTimer.singleShot(4000, self._news_if_due)
 
     def nobody_looks(self):
-        """An update may go in: no window is open or in use, and no sign-in."""
-        if self.popover.isVisible() or self.news and self.news.isVisible() or any(s.connection[0] == "connecting" for s in self.store.states.values()):
+        """An update may go in: no window or menu is open or in use, and no sign-in."""
+        if self.busy or self.popover.isVisible() or self.news and self.news.isVisible() or any(s.connection[0] == "connecting" for s in self.store.states.values()):
             return False
         return not self.floating.in_use
 

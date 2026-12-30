@@ -39,7 +39,7 @@ Everything is drawn by the same code as on the Mac, line by line, and compared w
 
 ### Updates
 
-`hmu/update.py` does what `AppUpdater.swift` and `UpdateController.swift` do. A minute after the start and every six hours it reads `latest.json` on `main`, gets the zip named there from `Downloads/`, compares its SHA-256, starts the new version once without a window, and puts it in when no window is open. The version before stays in `.update` until the new one has run for 30 seconds; one that fails to start twice is taken back and not tried again. A git checkout is moved forward by git, if it is on `main` and has no changes of its own. Unlike on the Mac nothing is signed: the zip is as trustworthy as this repository.
+`hmu/update.py` does what `AppUpdater.swift` and `UpdateController.swift` do. A minute after the start and every six hours it reads `latest.json` on `main`, gets the zip named there from `Downloads/`, compares its SHA-256, starts the new version once without a window, and puts it in when no window is open. The version before stays in `.update` until the new one has run for 30 seconds; one that fails to start twice is taken back and not tried again. An update that could not be put in waits a day, and after three times for the button. A git checkout is moved forward by git, if it is on `main` and has no changes of its own, and back in the same way. Unlike on the Mac nothing is signed: the zip is as trustworthy as this repository.
 
 To publish: set `VERSION` in `hmu/providers.py`, run `python release.py`, and merge the zip and `latest.json` together with the code. The first three numbers are those of the Mac version this one follows; a fourth counts the changes made only here.
 

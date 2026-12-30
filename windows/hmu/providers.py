@@ -52,11 +52,11 @@ def _retry_after(header, now):
             return 0
 
 
-def _http(url, headers, body=None):
+def _http(url, headers, body=None, most=4_000_000):
     request = urllib.request.Request(url, data=body, headers={"Accept": "application/json", "User-Agent": AGENT, **headers})
     try:
         with _open(request, timeout=20) as answer:
-            return answer.status, answer.read(4_000_000), None
+            return answer.status, answer.read(most), None
     except urllib.error.HTTPError as e:
         with e:
             return e.code, b"", e.headers.get("Retry-After")

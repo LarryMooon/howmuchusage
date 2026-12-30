@@ -52,7 +52,7 @@ def with_app(run):
 def served(files, status=200, sha=None):
     """Downloads answer with these files. Returns what latest.json would say."""
     data = release.pack(files)
-    P._http = lambda url, headers, body=None: (status, data, None) if url == f"{P.DOWNLOADS}Howmuchusage-{NEW}-windows.zip" else (404, b"", None)
+    P._http = lambda url, headers, body=None, most=0: (status, data, None) if url == f"{P.DOWNLOADS}Howmuchusage-{NEW}-windows.zip" else (404, b"", None)
     return U.Release(NEW, f"Howmuchusage-{NEW}-windows.zip", sha or hashlib.sha256(data).hexdigest())
 
 
@@ -133,11 +133,16 @@ def test_does_not_start():
     with_app(drawing)
 
 
-def installed(root, folder, files=None):
+def waiting(folder):
     """As after a download that was tried out."""
     if folder.new.exists():
         shutil.rmtree(folder.new)
-    put(folder.new, files or newer())
+    put(folder.new, newer())
+    folder.ready.write_text(json.dumps({"version": NEW, "commit": None, "files": {n: hashlib.sha256(d).hexdigest() for n, d in newer().items()}}))
+
+
+def installed(root, folder):
+    waiting(folder)
     return folder.install()
 
 
@@ -166,8 +171,8 @@ def test_in_the_way():
             replace, seen = os.replace, []
 
             def full(a, b):  # after the folder has been moved
-                seen.append(Path(b).name)
-                if Path(b).name == "README.md" and Path(b).parent == root and len([n for n in seen if n == "README.md"]) <= 20:
+                if Path(b) == root / "README.md" and len(seen) < 20:
+                    seen.append(b)
                     raise PermissionError
                 return replace(a, b)
             os.replace = full
@@ -182,47 +187,164 @@ def test_in_the_way():
     with_app(run)
 
 
+def cut_after(steps, run):
+    """Runs it, but the power goes at that step: whatever changes the disk is
+    one, and a file being written then is left half. True: it got to the end."""
+    left, real = [steps], (os.replace, os.fsync, U.shutil.rmtree, Path.unlink)
+
+    def step(call, before=lambda *a: None):
+        def do(*a, **k):
+            if left[0] == 0:
+                before(*a)
+                raise KeyboardInterrupt
+            left[0] -= 1
+            return call(*a, **k)
+        return do
+    os.replace, U.shutil.rmtree, Path.unlink = step(real[0]), step(real[2], lambda f, *a: next((os.remove(p) for p in Path(f).rglob("*") if p.is_file()), None)), step(real[3])
+    os.fsync = step(real[1], lambda n: os.truncate(n, os.fstat(n).st_size // 2))
+    try:
+        run()
+        return True
+    except KeyboardInterrupt:
+        return False
+    finally:
+        os.replace, os.fsync, U.shutil.rmtree, Path.unlink = real
+
+
+def start_again(root, folder):
+    """What the start file does before it opens anything."""
+    source = (root / U.START).read_text("utf-8")
+    space, path = {"__name__": "start", "__file__": str(root / U.START)}, list(sys.path)
+    exec(compile(source, "start", "exec"), space)
+    sys.path[:] = path
+    space["time"] = type("time", (), {"sleep": staticmethod(lambda s: None)})
+    space["mend"]()
+    return folder.starts()
+
+
 def test_power_cut():
-    """Stopped at every single step; the next start always finds an app that
-    is all old or all new."""
-    steps, at = 0, 0
-    while True:
-        done = []
+    """Stopped at every single step of going in, and of being taken back; the
+    next start always finds an app that is all old or all new."""
+    old, new = {**NOW, "mine.txt": b"kept"}, {**newer(), "mine.txt": b"kept"}
 
-        def run(root, folder):
-            replace, left = os.replace, [at]
+    def every(begin, step, allowed):
+        at, seen = 0, []
+        while not seen or not seen[-1]:
+            def run(root, folder):
+                begin(root, folder)
+                seen.append(cut_after(at, lambda: step(folder)))
+                for _ in range(3):
+                    if start_again(root, folder):
+                        break
+                else:
+                    raise AssertionError("starts for ever")
+                assert there(root) in allowed, (at, sorted(set(there(root)) ^ set(NOW)))
+                folder.proved()
+                assert there(root) in allowed
+            with_app(run)
+            at += 1
+        return at
 
-            def cut(a, b):
-                if left[0] == 0:
-                    raise KeyboardInterrupt
-                left[0] -= 1
-                return replace(a, b)
-            os.replace = cut
-            try:
-                done.append(installed(root, folder))
-            except KeyboardInterrupt:
-                pass
-            finally:
-                os.replace = replace
-            # The start file is always there; it brings back a missing folder.
-            source = (root / U.START).read_text("utf-8")
-            space = {"__name__": "start", "__file__": str(root / U.START)}
-            path = list(sys.path)
-            exec(compile(source, "start", "exec"), space)
-            sys.path[:] = path
-            space["time"] = type("time", (), {"sleep": staticmethod(lambda s: None)})
-            space["mend"]()
-            for _ in range(3):
-                if folder.starts():
-                    break
-            found = there(root)
-            assert found == ({**newer(), "mine.txt": b"kept"} if done else {**NOW, "mine.txt": b"kept"}), (at, sorted(set(found) ^ set(NOW)))
-        with_app(run)
-        steps += 1
-        if done:
-            assert done == [True] and steps > 8
-            return
-        at += 1
+    def left_over(root, folder):
+        """An earlier version could not be cleared away: no way back for this."""
+        put(folder.old / "hmu", {"app.py": b"very old"})
+        waiting(folder)
+
+    def on_trial(root, folder):
+        assert installed(root, folder)
+    assert every(lambda r, f: waiting(f), lambda f: f.install(), (old, new)) > 15
+    assert every(left_over, lambda f: f.install(), (old, new)) > 15
+    assert every(on_trial, lambda f: f.take_back(), (old, new)) > 8
+
+
+def test_rollback_again():
+    """Something holds the folder just when it is to be taken back."""
+    def run(root, folder):
+        assert installed(root, folder) and folder.starts() and folder.starts()
+        real, U.time.sleep = U.time.sleep, lambda s: None
+        try:
+            with open(root / "hmu" / "app.py", "rb"):
+                try:
+                    folder.starts()
+                    raise AssertionError("cannot be")
+                except OSError:
+                    pass
+                folder.proved()
+                assert folder.old.is_dir(), "the way back is kept"
+        finally:
+            U.time.sleep = real
+        assert folder.starts() is False and there(root) == {**NOW, "mine.txt": b"kept"} and folder.is_refused(NEW) and folder.starts()
+    with_app(run)
+
+
+def test_damaged():
+    """Read-only files, a download changed on the disk, notes full of zeros."""
+    def read_only(root, folder):
+        for name in ("README.md", U.START, "hmu/app.py"):
+            os.chmod(root / name, 0o444)
+        assert installed(root, folder) and folder.starts() and folder.take_back()
+        assert there(root) == {**NOW, "mine.txt": b"kept"} and not folder.old.exists()
+        assert installed(root, folder)
+        folder.proved()
+        assert not folder.old.exists()
+
+    def changed(root, folder):
+        waiting(folder)
+        (folder.new / "hmu" / "app.py").write_bytes(b"half")
+        assert not folder.install()
+        waiting(folder)
+        (folder.new / "hmu" / "app.py").unlink()
+        assert not folder.install()
+        folder.ready.write_bytes(bytes(50))
+        assert not folder.install() and there(root) == {**NOW, "mine.txt": b"kept"}
+
+    def zeros(root, folder):
+        assert installed(root, folder)
+        folder.trial.write_bytes(bytes(60))
+        assert folder.starts() is False and there(root) == {**NOW, "mine.txt": b"kept"} and folder.starts()
+    with_app(read_only)
+    with_app(changed)
+    with_app(zeros)
+
+
+def test_not_for_ever():
+    """An update that never arrives waits a day, and in the end for the button."""
+    def run(root, folder):
+        assert folder.held(NEW) is None
+        folder.note_try(NEW)
+        assert folder.held(NEW) == text.UPDATE_STUCK and folder.held("99.1.1") is None
+        for tries in (2, 3):
+            last = json.loads(folder.tried.read_text())
+            folder.tried.write_text(json.dumps({**last, "at": last["at"] - 90000}))
+            assert folder.held(NEW) is None
+            folder.note_try(NEW)
+        last = json.loads(folder.tried.read_text())
+        folder.tried.write_text(json.dumps({**last, "at": 0}))
+        assert last["tries"] == 3 and folder.held(NEW) == text.UPDATE_STUCK
+        folder.note_try("99.1.1")
+        assert folder.held(NEW) is None
+    with_app(run)
+
+
+def test_big_download():
+    """More than the few MB that are plenty for anything else."""
+    import http.server
+    import threading
+
+    class Big(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", "6000000")
+            self.end_headers()
+            self.wfile.write(bytes(6_000_000))
+
+        def log_message(self, *a): pass
+    server = http.server.HTTPServer(("127.0.0.1", 0), Big)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        assert len(P._http(f"http://127.0.0.1:{server.server_port}/", {}, most=U.MOST_BYTES)[1]) == 6_000_000
+    finally:
+        server.shutdown()
 
 
 def test_checkout():
@@ -235,12 +357,12 @@ def test_checkout():
     real = U.REPOSITORY
     with tempfile.TemporaryDirectory() as t:
         origin, mine = Path(t) / "origin", Path(t) / "mine"
-        put(origin / "windows", {**NOW, ".gitignore": b"__pycache__/\n.update/\n"})
+        put(origin / "windows", {**NOW, ".gitignore": b"__pycache__/\n.update/\n", "release.txt": b"1\n"})
         git(t, "init", "-q", "-b", "main", str(origin))
         git(origin, "add", ".")
         git(origin, "commit", "-qm", "one")
         git(t, "clone", "-q", str(origin), str(mine))
-        put(origin / "windows", newer())
+        put(origin / "windows", {**newer(), "release.txt": b"2\n"})
         git(origin, "add", ".")
         git(origin, "commit", "-qm", "two")
         U.REPOSITORY = str(origin)
@@ -255,13 +377,34 @@ def test_checkout():
             git(mine, "switch", "-q", "main")
             refuses(lambda: folder.prepare(U.Release("99.2.0", "x", "y")), text.UPDATE_ODD)
             folder.prepare(wanted)
+            there_before = there(mine / "windows")
             assert git(mine, "status", "--porcelain") == "" and U.version_of_folder(mine / "windows") == OLD
             (mine / "windows" / "README.md").write_bytes(b"begun meanwhile")
             assert not folder.install() and (mine / "windows" / "README.md").read_bytes() == b"begun meanwhile"
             git(mine, "checkout", "-q", "--", ".")
             assert folder.install() and U.version_of_folder(mine / "windows") == NEW
             assert git(mine, "rev-parse", "HEAD") == git(origin, "rev-parse", "HEAD") and git(mine, "status", "--porcelain") == ""
-            assert folder.starts() and not folder.work.exists()
+            assert not folder.new.exists() and folder.starts() and folder.starts() and folder.starts() is False, "it goes back, too"
+            assert U.version_of_folder(mine / "windows") == OLD and git(mine, "status", "--porcelain") == "" and there(mine / "windows") == there_before
+            assert folder.is_refused(NEW) and folder.starts()
+            # A file git cannot replace: halfway there is turned back.
+            folder.prepare(wanted)
+            theirs = (mine / "windows" / "README.md")
+            real_sleep, U.time.sleep = U.time.sleep, lambda s: None
+            try:
+                with open(theirs, "rb"), open(mine / "windows" / "release.txt", "rb"):
+                    assert not folder.install()
+                assert there(mine / "windows") == there_before and git(mine, "status", "--porcelain") == "" and not folder.trial.exists()
+                folder.prepare(wanted)
+                with open(mine / "windows" / "hmu" / "app.py", "rb"):
+                    assert not folder.install()
+                assert there(mine / "windows") == there_before
+            finally:
+                U.time.sleep = real_sleep
+            folder.prepare(wanted)
+            assert folder.install() and folder.starts()
+            folder.proved()
+            assert folder.starts() and not folder.trial.exists() and git(mine, "status", "--porcelain") == ""
             # Commits of one's own: git would have to merge.
             git(mine, "commit", "-q", "--allow-empty", "-m", "mine")
             put(origin / "windows", {"more.txt": b"1"})
@@ -278,7 +421,7 @@ def test_store():
     T.QObject.__init__(s)
     waiting, calls, looking = [], [], [True]
     s.settings = type("Settings", (), {"autoUpdate": True})()
-    s.quitting, s.update, s.update_note, s.updating, s._release, s._asked_for = False, None, None, None, None, False
+    s.quitting, s.update, s.update_note, s.updating, s._release, s._asked_for, s._checking = False, None, None, None, None, False, False
     s.may_restart, s.restart = (lambda: not looking[0]), (lambda: calls.append("restart"))
 
     def background(work, done):
@@ -291,14 +434,14 @@ def test_store():
     found, refused, problem = [U.Release(NEW, "z", "s")], [False], [None]
 
     class Folder:
-        def is_refused(self, version): return refused[0]
+        def held(self, version): return text.UPDATE_STUCK if refused[0] else None
 
         def prepare(self, release):
             calls.append("get")
             if problem[0]:
                 raise problem[0]
     real = U.latest, U.Folder, U.hand_over, T.QTimer, T.webbrowser.open
-    U.latest, U.Folder, U.hand_over = lambda: found[0], Folder, lambda: calls.append("hand over")
+    U.latest, U.Folder, U.hand_over = lambda: found[0], Folder, lambda version: calls.append("hand over")
     T.QTimer = type("QTimer", (), {"singleShot": staticmethod(lambda ms, call: waiting.append(call))})
     T.webbrowser.open = lambda url: calls.append(url)
 
@@ -332,7 +475,16 @@ def test_store():
         again()
         refused[0] = True
         s.check_update()
-        assert not calls and s.update == NEW, "did not start here before"
+        assert not calls and s.update == NEW and text.message(text.UPDATE_STUCK) in s.update_note, "did not start here before"
+        s.install_update()
+        assert calls == ["get", "hand over", "restart"], "but the button does it"
+        again()
+        jobs, s.background = [], lambda work, done: jobs.append((work, done))
+        s.check_update()
+        s.check_update(True)
+        assert len(jobs) == 1, "one at a time"
+        s.background = background
+        jobs[0][1](found[0], None)
         refused[0] = False
         problem[0] = P.Problem("failing", text.UPDATE_ODD)
         s.check_update()
@@ -350,7 +502,7 @@ def test_store():
         assert not calls and s.update is None
     finally:
         U.latest, U.Folder, U.hand_over, T.QTimer, T.webbrowser.open = real
-    for name in ("UPDATE_ODD", "UPDATE_BROKEN", "UPDATE_FOLDER", "UPDATE_CHECKOUT"):
+    for name in ("UPDATE_ODD", "UPDATE_BROKEN", "UPDATE_STUCK", "UPDATE_FOLDER", "UPDATE_CHECKOUT"):
         korean, text.KOREAN = text.KOREAN, True
         assert text.message(getattr(text, name)) != getattr(text, name)
         text.KOREAN = korean

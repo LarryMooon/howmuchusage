@@ -42,7 +42,18 @@ def check():
     os._exit(1 if wrong else 0)
 
 
+def quietly(step):
+    """The app starts even if its folder cannot be put right just now; the
+    next start tries again."""
+    try:
+        return step()
+    except OSError:
+        return None
+
+
 def main():
+    if os.environ.pop("HOWMUCHUSAGE_SCALED", None):
+        os.environ.pop("QT_SCALE_FACTOR", None)  # from the app that started this one
     mend()
     if "--check" in sys.argv:
         return check()
@@ -72,17 +83,17 @@ def main():
 
     from hmu import update
     folder = update.Folder()
-    if not folder.starts():
+    if quietly(folder.starts) is False:
         update.launch(HERE, "--after", str(os.getpid()))
         return 0
     try:
         code = run(kernel, again, folder)
     except Exception:
-        if not folder.take_back():
+        if not quietly(folder.take_back):
             raise
         update.launch(HERE, "--after", str(os.getpid()))
         return 1
-    folder.proved()
+    quietly(folder.proved)
     kernel.CloseHandle(ctypes.c_void_p(mutex))
     return code
 
@@ -96,7 +107,8 @@ def run(kernel, again, folder):
     except (AttributeError, OSError):
         pass
     if ctypes.windll.user32.GetDpiForSystem() <= 120:
-        os.environ.setdefault("QT_SCALE_FACTOR", "1.2")
+        if "QT_SCALE_FACTOR" not in os.environ:
+            os.environ.update(QT_SCALE_FACTOR="1.2", HOWMUCHUSAGE_SCALED="1")
 
     from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QApplication
@@ -113,7 +125,7 @@ def run(kernel, again, folder):
             controller.reopen()
     timer = QTimer(interval=300, timeout=look)
     timer.start()
-    QTimer.singleShot(30_000, folder.proved)
+    QTimer.singleShot(30_000, lambda: quietly(folder.proved))
     app.commitDataRequest.connect(lambda *_: controller.store.shutdown())
     return app.exec()
 

@@ -73,7 +73,7 @@ class Store(QObject):
         self.update, self.update_note = None, None  # a newer version for Windows
         self.updating = None  # "getting", "ready"
         self.may_restart, self.restart = (lambda: False), (lambda: None)  # the app's
-        self._release, self._asked_for = None, False
+        self._release, self._asked_for, self._checking = None, False, False
         self.quitting = False
         self._back.connect(self._run_back)
         self.claude = Claude(auto_refresh=settings.claudeAutoRefresh)
@@ -468,21 +468,26 @@ class Store(QObject):
     # New versions
 
     def check_update(self, manual=False):
-        if self.updating:
+        if self.updating or self._checking:
             return
+        self._checking = True
         if manual:
             self.update_note = text.t("확인 중…", "Checking…")
             self.changed.emit()
 
         def done(found, error):
+            self._checking = False
             if error is None and found is None:
                 self.update_note = text.t("아직 알릴 새 버전이 없어요", "No new version yet") if manual else None
             elif error is None:
                 self._release = found if is_newer(found.version, VERSION) else None
                 self.update = self._release and found.version
                 self.update_note = text.t(f"새 버전 {found.version}", f"Version {found.version} is available") if self.update else text.t("최신 버전", "Up to date")
-                if self.update and found.zip and self.settings.autoUpdate and not updates.Folder().is_refused(found.version):
-                    return self._get_update(False)
+                if self.update and found.zip and self.settings.autoUpdate:
+                    held = updates.Folder().held(found.version)
+                    if not held:
+                        return self._get_update(False)
+                    self.update_note += ": " + text.message(held)
             elif manual:
                 self.update_note = text.t("업데이트 확인 실패: ", "Update check failed: ") + text.message(str(error))
             self.changed.emit()
@@ -525,9 +530,9 @@ class Store(QObject):
         if not (self._asked_for or self.may_restart()):
             return QTimer.singleShot(20_000, self._install_when_idle)
         try:
-            updates.hand_over()
+            updates.hand_over(self._release.version)
         except OSError as e:
-            self.updating, self.update_note = None, text.t("업데이트 실패: ", "Update failed: ") + str(e.strerror)
+            self.updating, self.update_note = None, text.t("업데이트 실패: ", "Update failed: ") + str(e.strerror or e)
             return self.changed.emit()
         self.restart()
 

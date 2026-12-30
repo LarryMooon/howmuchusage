@@ -291,7 +291,7 @@ def test_versions():
     from hmu import store
     s = store.Store.__new__(store.Store)
     store.QObject.__init__(s)
-    s.update = s.update_note = s.updating = s._release = None
+    s.update = s.update_note = s.updating = s._release = s._checking = None
     s.settings = type("Settings", (), {"autoUpdate": False})
 
     def background(work, done):
