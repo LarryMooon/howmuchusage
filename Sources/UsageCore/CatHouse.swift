@@ -421,7 +421,8 @@ public struct CatHouse {
         var best = CGPoint(x: xs.lowerBound, y: ys.lowerBound), room: CGFloat = -1
         for _ in 0..<6 {
             let spot = CGPoint(x: random(xs.lowerBound, xs.upperBound), y: random(ys.lowerBound, ys.upperBound))
-            let nearest = others.map { hypot($0.x - spot.x, ($0.y - spot.y) * 2) }.min() ?? 999
+            var nearest: CGFloat = 999
+            for other in others { nearest = min(nearest, hypot(other.x - spot.x, (other.y - spot.y) * 2)) }
             if nearest > room { room = nearest; best = spot }
         }
         return best
@@ -528,12 +529,16 @@ public struct CatHouse {
 
     /// The cat under a point, in room coordinates.
     func index(at point: CGPoint) -> Int? {
-        cats.indices.filter { cats[$0].scale > 0.5 }.map { i -> (Int, CGFloat) in
-            let cat = cats[i], nook = cat.nook != nil
-            let center = CGPoint(x: cat.x, y: nook ? cat.y - 11 : cat.y - cat.lift - 9 * cat.size)
+        var best: Int?, nearest: CGFloat = 1
+        for i in cats.indices where cats[i].scale > 0.5 {
+            let cat = cats[i]
+            let y: CGFloat = cat.nook != nil ? cat.y - 11 : cat.y - cat.lift - 9 * cat.size
+            let distance: CGFloat = hypot(point.x - cat.x, point.y - y) / (cat.size * 14)
             // Kittens win over the mother they sit on.
-            return (i, hypot(point.x - center.x, point.y - center.y) / (cat.size * 14) - (cat.isKitten ? 0.25 : 0))
-        }.filter { $0.1 < 1 }.min { $0.1 < $1.1 }?.0
+            let score: CGFloat = cat.isKitten ? distance - 0.25 : distance
+            if score < nearest { nearest = score; best = i }
+        }
+        return best
     }
 
     public struct Label: Equatable, Sendable {

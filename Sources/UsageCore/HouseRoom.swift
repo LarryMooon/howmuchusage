@@ -196,13 +196,21 @@ enum HouseLight {
     static func dip(_ a: CGPoint, _ b: CGPoint) -> CGPoint { CGPoint(x: (a.x + b.x) / 2, y: max(a.y, b.y) + 9) }
 
     /// The bulbs, in the order they hang.
-    static let bulbs: [CGPoint] = (0..<swags.count - 1).flatMap { k -> [CGPoint] in
-        let a = swags[k], b = swags[k + 1], m = dip(a, b), n = k == 3 ? 5 : 4
-        return (0..<n).map { i in
-            let t = (CGFloat(i) + 0.5) / CGFloat(n), s = 1 - t
-            return CGPoint(x: s * s * a.x + 2 * s * t * m.x + t * t * b.x, y: s * s * a.y + 2 * s * t * m.y + t * t * b.y + 1.4)
+    static let bulbs: [CGPoint] = {
+        var all: [CGPoint] = []
+        for k in 0..<(swags.count - 1) {
+            let a: CGPoint = swags[k], b: CGPoint = swags[k + 1], m: CGPoint = dip(a, b), count: Int = k == 3 ? 5 : 4
+            for i in 0..<count {
+                // Written out in steps: older compilers give up on one long line.
+                let t: CGFloat = (CGFloat(i) + 0.5) / CGFloat(count), s: CGFloat = 1 - t
+                let first: CGFloat = s * s, middle: CGFloat = 2 * s * t, last: CGFloat = t * t
+                let x: CGFloat = first * a.x + middle * m.x + last * b.x
+                let y: CGFloat = first * a.y + middle * m.y + last * b.y
+                all.append(CGPoint(x: x, y: y + 1.4))
+            }
         }
-    }
+        return all
+    }()
 
     /// The floor lamp's shade and switch, for a click.
     static let lamp = CGRect(x: 2, y: 10, width: 31, height: 34)
