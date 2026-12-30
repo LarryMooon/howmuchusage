@@ -18,7 +18,7 @@ public enum RunnerLook: String, CaseIterable, Codable, Sendable {
 }
 
 public struct RunnerPose: Hashable, Sendable {
-    public enum Move: Hashable, Sendable { case sit, loaf, sleep, walk, run, stretch }
+    public enum Move: Hashable, Sendable { case sit, loaf, sleep, walk, run, stretch, groom, belly }
     public var move: Move
     /// Position in the movement's loop.
     public var step: Int
@@ -34,6 +34,7 @@ public struct RunnerPose: Hashable, Sendable {
         case .sit, .loaf: return 12
         case .sleep: return 6
         case .stretch: return 4
+        case .groom, .belly: return 6
         }
     }
 }
@@ -127,6 +128,19 @@ public enum Runners {
             s.tailRoot = p(11.4, 18.6)
             s.tailBend = p(5.4, 20.6)
             s.tailTip = p(5.2 + wave * 1.5, 14.6 - abs(wave) * 0.4)
+        case .groom:
+            // Licks a paw, then wipes the face with it.
+            let k = (1 - cos(u * 2 * .pi)) / 2
+            s.hip = p(14.6, 15.5); s.hipR = 4.5; s.chest = p(19.4, 12.4); s.chestR = 3.7; s.arch = 0.6
+            s.head = p(21.2 + k * 0.5, 8.4 + k * 0.9); s.tilt = 0.12 + k * 0.16
+            s.front = [p(25.6 - k * 0.7, 12.2 - k * 3.6), p(20.6, ground)]
+            s.tailRoot = p(11.4, 18.6); s.tailBend = p(5.4, 20.6); s.tailTip = p(5.2 + wave * 0.6, 14.8)
+        case .belly:
+            s.bun = true
+            s.hip = p(13.6, 14.9); s.hipR = 4.4; s.chest = p(20.6, 15.2); s.chestR = 4.1; s.arch = -0.3
+            s.head = p(26.6, 13.9); s.tilt = 0.75 + wave * 0.05
+            s.front = [p(21.6 + wave * 0.7, 9.2), p(24 - wave * 0.6, 10)]; s.hind = [p(12.6 - wave * 0.5, 9.6), p(15.4 + wave * 0.5, 10)]
+            s.tailRoot = p(9.8, 16.4); s.tailBend = p(6, 18); s.tailTip = p(3.4, 15 + wave)
         case .loaf:
             let breath = wave * 0.25
             s.bun = true
@@ -230,19 +244,20 @@ public enum Runners {
         if let f = s.hind[1] { out.far.append(leg(p(haunch.x + 0.8, haunch.y), f, hind: true, thickness: 0.92)) }
 
         // Tail.
+        let seated = pose.move == .sit || pose.move == .groom
         let tail = CGMutablePath(), curve = quad(s.tailRoot, s.tailBend, s.tailTip)
         switch kind {
         case .cat: tube(tail, curve, from: 1.25, to: 0.95)
         case .fox:
-            let lift: CGFloat = s.front.allSatisfy({ $0 == nil }) || pose.move == .sit ? 1.5 : 0
+            let lift: CGFloat = s.front.allSatisfy({ $0 == nil }) || seated ? 1.5 : 0
             tube(tail, { p(curve($0 * 0.94).x, curve($0 * 0.94).y - lift * sin(min(1, $0 * 2) * .pi / 2)) }, from: 1.3, to: 0.8, middle: 2.4)
         case .puppy:
             let tip = p(s.tailRoot.x + (s.tailTip.x - s.tailRoot.x) * 0.55, s.tailRoot.y + min(-2.4, (s.tailTip.y - s.tailRoot.y) * 0.6))
-            let root = s.bun || pose.move == .sit ? p(s.hip.x - s.hipR + 0.9, s.hip.y + 1.2) : s.tailRoot
-            let sway = pose.move == .sit ? sin(CGFloat(pose.step) * 2.1) * 0.9 : 0
-            tube(tail, quad(root, p(root.x - 2.4, root.y + 0.2), s.bun || pose.move == .sit ? p(root.x - 2.6 + sway, root.y - 3.4) : tip), from: 1.35, to: 0.95)
+            let root = s.bun || seated ? p(s.hip.x - s.hipR + 0.9, s.hip.y + 1.2) : s.tailRoot
+            let sway = seated ? sin(CGFloat(pose.step) * 2.1) * 0.9 : 0
+            tube(tail, quad(root, p(root.x - 2.4, root.y + 0.2), s.bun || seated ? p(root.x - 2.6 + sway, root.y - 3.4) : tip), from: 1.35, to: 0.95)
         case .bunny:
-            let c = p(s.hip.x - s.hipR - 0.1, s.hip.y + (s.bun || pose.move == .sit ? 1.4 : -0.8))
+            let c = p(s.hip.x - s.hipR - 0.1, s.hip.y + (s.bun || seated ? 1.4 : -0.8))
             tail.addEllipse(in: CGRect(x: c.x - 1.9, y: c.y - 1.9, width: 3.8, height: 3.8))
         }
         out.near.append(tail)

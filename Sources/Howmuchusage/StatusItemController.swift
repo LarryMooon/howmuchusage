@@ -33,10 +33,15 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     private let log = Logger(subsystem: "com.larrymoon.howmuchusage", category: "menubar")
 
     private let updates: UpdateController
+    /// The usage taken out into a window; the item is then only an icon.
+    private let floating: FloatingWindow
+    private var iconKey: String?
+    private var wasFloating = false
 
     init(store: UsageStore, updates: UpdateController) {
         self.store = store
         self.updates = updates
+        floating = FloatingWindow(store: store, updates: updates)
         statusItem = NSStatusBar.system.statusItem(withLength: UsageStatusView.width(forBlocks: 2))
         statusView = UsageStatusView(frame: NSRect(x: 0, y: 0, width: UsageStatusView.width(forBlocks: 2), height: NSStatusBar.system.thickness))
         palView = PalStatusView(frame: statusView.frame)
@@ -48,6 +53,10 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         if let button = statusItem.button {
             button.title = ""
             button.image = nil
+            // Reached only while the figures are away and the icon is alone.
+            button.target = self
+            button.action = #selector(iconPressed)
+            button.sendAction(on: [.leftMouseDown, .rightMouseDown])
             for view in [statusView, palView, palView.canvas] as [NSView] {
                 button.addSubview(view)
                 view.frame = button.bounds
@@ -58,9 +67,14 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         popover.behavior = .transient
         popover.delegate = self
         newsPopover.delegate = self
-        let hosting = NSHostingController(rootView: UsagePopover(store: store, settings: store.settings, updates: updates))
+        let hosting = NSHostingController(rootView: UsagePopover(store: store, settings: store.settings, updates: updates) { [weak self] event in self?.takeOut(with: event) })
         hosting.sizingOptions = [.preferredContentSize]
         popover.contentViewController = hosting
+        floating.isMenuBarSpot = { point in
+            FloatingPlace.isMenuBar(point, screens: NSScreen.screens.map { ($0.frame, $0.visibleFrame) })
+        }
+        floating.makeMenu = { [weak self] in self?.floatingMenu() }
+        palView.onAppearance = { [weak self] in self?.showIcon() }
 
         store.objectWillChange
             .merge(with: store.settings.objectWillChange)
@@ -82,7 +96,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         switch store.settings.menuBarSize {
         case .full: return false
         case .compact: return true
-        case .auto: return autoCompact
+        case .auto: return autoCompact || (isFloating && !store.settings.floatFolded)
         }
     }
 
@@ -176,6 +190,77 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.checkFit() }
     }
 
+    // MARK: - Out of the menu bar and back
+
+    private var isFloating: Bool { store.settings.floating }
+
+    /// Opening the app again always brings the usage to the front.
+    func reopen() {
+        if isFloating { store.popoverOpened(); floating.setAway(false); render() } else { showPopover() }
+    }
+
+    private func takeOut(with event: NSEvent?) {
+        let from = popover.isShown ? popover.contentViewController?.view.window?.frame : nil
+        popover.animates = false
+        popover.close()
+        fallbackPanel?.orderOut(nil)
+        popover.animates = true
+        // The icon appears before a drag begins, not when it ends.
+        floating.takeOut(from: from, with: event) { self.render() }
+    }
+
+    @objc private func iconPressed() {
+        guard isFloating else { return togglePopover() }
+        if NSApp.currentEvent?.type == .rightMouseDown || NSApp.currentEvent?.modifierFlags.contains(.control) == true {
+            guard let button = statusItem.button else { return }
+            floatingMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.maxY + 6), in: button)
+            return
+        }
+        if floating.isAway { store.popoverOpened() }
+        floating.setAway(!floating.isAway)
+        render()
+    }
+
+    /// For the icon and the folded window, which have no room for buttons.
+    private func floatingMenu() -> NSMenu {
+        let settings = store.settings, menu = NSMenu()
+        func add(_ title: String, on: Bool = false, _ action: @escaping () -> Void) {
+            let item = MenuAction(title: title, action)
+            item.state = on ? .on : .off
+            menu.addItem(item)
+        }
+        add(UIText.t("메뉴바로 넣기", "Back into the menu bar")) { settings.floating = false }
+        add(settings.floatFolded ? UIText.t("펼치기", "Open") : UIText.t("한 줄로 접기", "Fold to one line")) { [weak self] in settings.floatFolded.toggle(); self?.floating.setAway(false) }
+        add(UIText.t("고양이 집", "Cat house"), on: settings.floatHouse) { settings.floatHouse.toggle() }
+        let opacity = NSMenuItem(title: UIText.t("투명도", "Opacity"), action: nil, keyEquivalent: ""), steps = NSMenu()
+        for step in [100, 85, 70, 55, 40] {
+            let item = MenuAction(title: "\(step)%") { settings.floatOpacity = Double(step) / 100 }
+            item.state = Int((settings.floatOpacity * 100).rounded()) == step ? .on : .off
+            steps.addItem(item)
+        }
+        opacity.submenu = steps
+        menu.addItem(opacity)
+        menu.addItem(.separator())
+        add(UIText.t("지금 다시 확인", "Check now")) { [weak self] in self?.store.refreshNow() }
+        add(UIText.t("종료", "Quit")) { NSApp.terminate(nil) }
+        return menu
+    }
+
+    /// One small face instead of figures and numbers.
+    private func showIcon() {
+        guard isFloating, let button = statusItem.button else { return }
+        let kind = store.settings.claudeRunner
+        if iconKey != kind.rawValue { iconKey = kind.rawValue; button.image = FaceIcon.make(kind) }
+        // It still tells when something runs out.
+        let levels = store.visibleProviders.compactMap { provider -> [UsageLevel]? in
+            guard let snapshot = store.state(for: provider).snapshot, let freshness = store.freshness(for: provider) else { return nil }
+            return UsageDisplay.headlineLines(for: snapshot, freshness: freshness, now: store.now).map(\.level)
+        }.joined()
+        let tint: NSColor? = levels.contains(.critical) ? .systemRed : levels.contains(.warning) ? .systemOrange : nil
+        if button.contentTintColor != tint { button.contentTintColor = tint }
+        if statusItem.length != FaceIcon.width { statusItem.length = FaceIcon.width }
+    }
+
     func showPopover() {
         guard let button = statusItem.button, !popover.isShown else { return }
         newsPopover.close()
@@ -258,7 +343,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             panel = existing
         } else {
             panel = NSPanel(
-                contentRect: NSRect(x: 0, y: 0, width: 320, height: 600),
+                contentRect: NSRect(x: 0, y: 0, width: 360, height: 600),
                 styleMask: [.titled, .closable, .utilityWindow],
                 backing: .buffered,
                 defer: true
@@ -267,7 +352,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             panel.isFloatingPanel = true
             panel.hidesOnDeactivate = false
             panel.isReleasedWhenClosed = false
-            let hosting = NSHostingController(rootView: UsagePopover(store: store, settings: store.settings, updates: updates))
+            let hosting = NSHostingController(rootView: UsagePopover(store: store, settings: store.settings, updates: updates) { [weak self] event in self?.takeOut(with: event) })
             hosting.sizingOptions = [.preferredContentSize]
             panel.contentViewController = hosting
             fallbackPanel = panel
@@ -286,6 +371,9 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
 
     /// True while the popover or its fallback window is on screen.
     var isShowingUsage: Bool { popover.isShown || fallbackPanel?.isVisible == true }
+
+    /// Not the moment for an update to relaunch the app.
+    var isInUse: Bool { isShowingUsage || newsPopover.isShown || floating.isInUse }
 
     func showPopoverSoon() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.showPopover() }
@@ -306,15 +394,34 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         // The item is drawn by hand, so without this VoiceOver has nothing to read.
         statusItem.button?.setAccessibilityLabel("Howmuchusage. " + summary.replacingOccurrences(of: "\n", with: ". "))
 
-        let usePals = store.settings.menuBarStyle.hasCharacters
-        statusView.isHidden = usePals
-        palView.isHidden = !usePals
-        palView.canvas.isHidden = !usePals || !palView.usesLayers
+        floating.apply()
+        if wasFloating != isFloating {
+            wasFloating = isFloating
+            // Switched on in the popover's settings: one of the two is enough.
+            if isFloating, popover.isShown { popover.close() }
+            if isFloating { fallbackPanel?.orderOut(nil) }
+            // Another window is the one to be seen now.
+            DispatchQueue.main.async { [weak self] in self?.checkSeen() }
+        }
+        let usePals = store.settings.menuBarStyle.hasCharacters, onItem = !isFloating
+        // While they are away the item keeps only the icon.
+        statusView.isHidden = usePals || !onItem
+        palView.isHidden = !usePals || !onItem
+        palView.canvas.isHidden = palView.isHidden || !palView.usesLayers
+        if onItem {
+            if iconKey != nil { iconKey = nil; statusItem.button?.image = nil; statusItem.button?.contentTintColor = nil }
+        } else {
+            showIcon()
+            guard floating.showsFigures else { stopPalTimer(); return }
+            let (bars, pals) = (floating.figures.bars, floating.figures.pals)
+            bars.isHidden = usePals; pals.isHidden = !usePals; pals.canvas.isHidden = !usePals
+        }
         if usePals {
             renderPals()
             return
         }
         stopPalTimer()
+        let statusView = onItem ? statusView : floating.figures.bars
         let now = store.now
         let blocks = store.visibleProviders.map { provider -> UsageStatusView.Block in
             let state = store.state(for: provider)
@@ -336,15 +443,27 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         }
 
         let compact = isCompact
-        let width = UsageStatusView.width(forBlocks: blocks.count, compact: compact)
-        if statusItem.length != width { statusItem.length = width }
+        setWidth(UsageStatusView.width(forBlocks: blocks.count, compact: compact))
         statusView.compact = compact
         statusView.blocks = blocks
     }
 
+    /// The figures' width, on the item or in the folded window.
+    private func setWidth(_ width: CGFloat) {
+        if isFloating {
+            floating.figuresChanged(width: width)
+        } else if statusItem.length != width {
+            statusItem.length = width
+        }
+    }
+
+    /// Where the pals are drawn right now.
+    private var figuresNow: PalStatusView { isFloating ? floating.figures.pals : palView }
+
     // MARK: - Pixel pals
 
     private func renderPals() {
+        let palView = figuresNow
         let providers = store.visibleProviders
         let look = store.settings.menuBarStyle.runnerLook
         if let look {
@@ -352,7 +471,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             stage.still = reduceMotion
             stage.update(providers.map { provider in
                 let (mood, stale) = store.palMood(for: provider)
-                return RunnerStage.Actor(provider: provider, kind: store.settings.runner(for: provider), mood: mood, stale: stale)
+                return RunnerStage.Actor(provider: provider, kind: store.settings.runner(for: provider), mood: mood, stale: stale, kittens: store.kittens(for: provider))
             }, now: Date())
         } else {
             pals.still = reduceMotion
@@ -368,10 +487,9 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         palView.numbersRight = showNumbers && providers.contains(.codex)
         let digits = CGFloat((palView.numbersLeft ? 1 : 0) + (palView.numbersRight ? 1 : 0)) * PalStatusView.numbersWidth
         palView.providers = providers
-        palView.usesLayers = NSScreen.screens.count == 1
+        palView.usesLayers = isFloating || NSScreen.screens.count == 1
         let figures = look == nil ? CGFloat(PixelPals.pairWidth(count: providers.count)) : RunnerPicture.width(count: providers.count)
-        let width = figures + 4 + digits
-        if statusItem.length != width { statusItem.length = width }
+        setWidth(figures + 4 + digits)
         drawPals()
         schedulePalTimer()
     }
@@ -392,6 +510,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     }
 
     private func drawPals() {
+        let palView = figuresNow
         if store.settings.menuBarStyle.runnerLook != nil {
             palView.picture = stage.picture(at: Date())
         } else {
@@ -417,7 +536,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         guard store.settings.hasUnseenNews, !newsPopover.isShown, !isShowingUsage, unseen == nil, !screensAsleep,
               let button = statusItem.button, !isHiddenForSpace else { return }
         store.settings.markNewsSeen()
-        let view = NewsView(settings: store.settings) { [weak self] in self?.newsPopover.close() }
+        let view = NewsView(store: store, settings: store.settings) { [weak self] in self?.newsPopover.close() }
         let hosting = NSHostingController(rootView: view)
         hosting.sizingOptions = [.preferredContentSize]
         newsPopover.contentViewController = hosting
@@ -445,7 +564,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         }
         pals.still = false
         // Nobody is watching: hold the current frame until the screen is back.
-        guard !screensAsleep, unseen == nil else {
+        guard !screensAsleep, unseen == nil, !isFloating || floating.showsFigures else {
             stopPalTimer()
             return
         }
@@ -473,23 +592,14 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         palTimerInterval = interval
     }
 
-    /// Without keyboard or mouse for this long, nobody is at the Mac. Also
-    /// catches a display dimmed to black, which macOS still reports as on.
-    /// `-HMUIdlePause <seconds>` shortens it for a check.
-    private static let unattendedAfter: TimeInterval = {
-        let override = UserDefaults.standard.double(forKey: "HMUIdlePause")
-        return override > 0 ? override : 600
-    }()
-
     private func checkSeen() {
         guard let window = statusItem.button?.window else { return }
         var reason: String?
         // A full-screen app hides the menu bar. With more displays a copy may
         // still be in view, and only this window reports its state.
-        if NSScreen.screens.count == 1, !window.occlusionState.contains(.visible) {
+        if isFloating ? !floating.isSeen : NSScreen.screens.count == 1 && !window.occlusionState.contains(.visible) {
             reason = "covered"
-        } else if let any = CGEventType(rawValue: ~0),
-                  CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: any) > Self.unattendedAfter {
+        } else if Attention.isGone {
             reason = "no input"
         }
         guard reason != unseen else { return }
@@ -534,6 +644,54 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             return "\(provider.displayName): \(lines) · \(UsageFormat.age(since: snapshot.observedAt, now: now))"
         }
         .joined(separator: "\n")
+    }
+}
+
+/// A menu item that carries what it does.
+private final class MenuAction: NSMenuItem {
+    private let run: () -> Void
+
+    init(title: String, _ run: @escaping () -> Void) {
+        self.run = run
+        super.init(title: title, action: #selector(chosen), keyEquivalent: "")
+        target = self
+    }
+
+    @available(*, unavailable) required init(coder: NSCoder) { fatalError("not used") }
+    @objc private func chosen() { run() }
+}
+
+/// The animal's face as a menu bar icon: one color, whatever the bar has.
+enum FaceIcon {
+    static let width: CGFloat = 26
+
+    static func make(_ kind: RunnerKind) -> NSImage {
+        let image = NSImage(size: NSSize(width: 20, height: 18), flipped: true) { _ in
+            let face = NSBezierPath()
+            func ear(_ a: NSPoint, _ tip: NSPoint, _ b: NSPoint) {
+                face.move(to: a); face.line(to: tip); face.line(to: b); face.close()
+            }
+            NSColor.black.set()
+            face.lineJoinStyle = .round; face.lineWidth = 1.6
+            let head = NSRect(x: 2.6, y: 5, width: 14.8, height: 11.2)
+            switch kind {
+            case .cat: ear(NSPoint(x: 3.4, y: 9), NSPoint(x: 3.8, y: 2.6), NSPoint(x: 9, y: 6)); ear(NSPoint(x: 16.6, y: 9), NSPoint(x: 16.2, y: 2.6), NSPoint(x: 11, y: 6))
+            case .fox: ear(NSPoint(x: 3, y: 9), NSPoint(x: 2.8, y: 1.8), NSPoint(x: 9.4, y: 6)); ear(NSPoint(x: 17, y: 9), NSPoint(x: 17.2, y: 1.8), NSPoint(x: 10.6, y: 6))
+            case .bunny:
+                for x in [5.4, 11.2] as [CGFloat] { face.append(NSBezierPath(roundedRect: NSRect(x: x, y: 0.8, width: 3.4, height: 8), xRadius: 1.7, yRadius: 1.7)) }
+            case .puppy:
+                for x in [0.9, 15.1] as [CGFloat] { face.append(NSBezierPath(roundedRect: NSRect(x: x, y: 5.4, width: 4, height: 8.4), xRadius: 2, yRadius: 2)) }
+            }
+            face.fill(); if kind == .cat || kind == .fox { face.stroke() }
+            NSBezierPath(roundedRect: head, xRadius: 6.4, yRadius: 5.6).fill()
+            // Eyes and nose are holes.
+            NSGraphicsContext.current?.compositingOperation = .destinationOut
+            for x in [5.9, 12.1] as [CGFloat] { NSBezierPath(ovalIn: NSRect(x: x, y: 9.4, width: 2, height: 2.7)).fill() }
+            NSBezierPath(ovalIn: NSRect(x: 9.1, y: 12.4, width: 1.8, height: 1.2)).fill()
+            return true
+        }
+        image.isTemplate = true
+        return image
     }
 }
 
@@ -947,6 +1105,7 @@ final class PalStatusView: NSView {
     }
 
     var onClick: (() -> Void)?
+    var onAppearance: () -> Void = {}
 
     enum Touch { case hover, play }
     /// Whose half of the item was touched.
@@ -972,6 +1131,7 @@ final class PalStatusView: NSView {
     }
     override func rightMouseDown(with event: NSEvent) { onClick?() }
     override func viewDidChangeEffectiveAppearance() {
+        onAppearance()
         needsDisplay = true
         figuresChanged()
     }

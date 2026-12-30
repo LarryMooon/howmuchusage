@@ -951,7 +951,7 @@ final class NoSessionLimitTests: XCTestCase {
 }
 
 final class RunnerTests: XCTestCase {
-    private let moves: [RunnerPose.Move] = [.sit, .loaf, .sleep, .walk, .run, .stretch]
+    private let moves: [RunnerPose.Move] = [.sit, .loaf, .sleep, .walk, .run, .stretch, .groom, .belly]
     private var utc: Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!
@@ -1039,5 +1039,332 @@ final class RunnerTests: XCTestCase {
             XCTAssertEqual(stage.scene?.kind == .fireworks, expected, day)
             XCTAssertNotNil(stage.scene)
         }
+    }
+}
+
+final class CatHouseTests: XCTestCase {
+    private let kinds: [Provider: RunnerKind] = [.claude: .cat, .codex: .cat]
+
+    private func session(_ id: String, _ provider: Provider = .claude, _ state: AgentSession.State = .working, kittens: Int = 0) -> AgentSession {
+        AgentSession(id: id, provider: provider, name: id, project: "p", state: state, children: (0..<kittens).map { .init(id: "k\($0)", title: "task \($0)") })
+    }
+
+    private func run(_ house: inout CatHouse, _ seconds: Double, _ check: (CatHouse) -> Void = { _ in }) {
+        for _ in 0..<Int(seconds * 20) { house.advance(by: 0.05); check(house) }
+    }
+
+    /// Ten minutes in a full house, with every script getting its turn.
+    func testEveryoneStaysInTheRoomAndInOnePiece() {
+        for seed in 1...4 as ClosedRange<UInt64> {
+            var house = CatHouse(seed: seed), acts = Set<CatAct>()
+            house.settle([session("a", kittens: 4), session("b"), session("c", .codex), session("d", .codex), session("e", .codex, .waiting)]
+                         + (0..<5).map { session("r\($0)", .claude, .resting) }, kinds: kinds)
+            run(&house, 600) { house in
+                for cat in house.cats {
+                    acts.insert(cat.act)
+                    XCTAssertTrue((-30...330).contains(cat.x) && (10...192).contains(cat.y) && (0...60).contains(cat.lift), "\(cat.id) at \(cat.x), \(cat.y)")
+                    XCTAssertTrue(cat.pose.v.allSatisfy { $0.isFinite && abs($0) < 60 })
+                }
+            }
+            XCTAssertEqual(house.cats.count, 14, "nobody got lost")
+            XCTAssertGreaterThan(acts.count, 14, "a varied life: \(acts.map(\.rawValue).sorted())")
+        }
+    }
+
+    func testRestingCatsSleepEachInTheirOwnBed() {
+        var house = CatHouse(seed: 3)
+        house.settle((0..<8).map { session("r\($0)", $0 % 2 == 0 ? .claude : .codex, .resting) }, kinds: kinds)
+        XCTAssertTrue(house.cats.allSatisfy(\.asleep))
+        XCTAssertEqual(Set(house.cats.map(\.bed)).count, 8)
+    }
+
+    func testBothServicesLiveHereEvenWithoutSessions() {
+        var house = CatHouse(seed: 3)
+        house.settle([session("a")], kinds: kinds)
+        XCTAssertEqual(Set(house.cats.map(\.provider)), [.claude, .codex])
+        house.update([session("a"), session("x", .codex)], kinds: kinds)
+        run(&house, 30)
+        XCTAssertEqual(Set(house.cats.map(\.id)), ["a", "x"], "the stand-in leaves when a real one comes")
+    }
+
+    func testEveryEntranceEndsOnTheFloorInsideTheRoom() throws {
+        for (n, entrance) in CatHouse.entrances.enumerated() {
+            for seed in 1...4 as ClosedRange<UInt64> {
+                var house = CatHouse(seed: seed * 31 + UInt64(n))
+                house.settle([session("a")], kinds: kinds)
+                house.deck = [entrance]
+                house.update([session("a"), session("new", .codex, .resting)], kinds: kinds)
+                var arrivedAt: Int?
+                for tick in 0..<200 {
+                    house.advance(by: 0.05)
+                    let cat = try XCTUnwrap(house.cats.first { $0.id == "new" }, "\(entrance)")
+                    if arrivedAt == nil, !cat.isArriving, cat.lift == 0, cat.scale == 1, cat.place != .box { arrivedAt = tick }
+                }
+                XCTAssertNotNil(arrivedAt, "\(entrance) never ended")
+                let cat = try XCTUnwrap(house.cats.first { $0.id == "new" })
+                XCTAssertTrue((0...320).contains(cat.x) && (100...190).contains(cat.y) || cat.layer != nil, "\(entrance) ended at \(cat.x), \(cat.y)")
+                for _ in 0..<200 { house.advance(by: 0.05) }
+                XCTAssertTrue(house.props.isEmpty, "\(entrance) left something behind")
+            }
+        }
+    }
+
+    /// Sessions open, close and change at random while someone clicks around:
+    /// nobody may stay in the air, on the wall, half unpacked or on the way.
+    func testNothingGetsStuckWhateverHappens() {
+        struct Dice: RandomNumberGenerator { var s: UInt64; mutating func next() -> UInt64 { s = s &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407; return s ^ (s >> 29) } }
+        for seed in 1...3 as ClosedRange<UInt64> {
+            var dice = Dice(s: seed), house = CatHouse(seed: seed), all: [AgentSession] = [], clock = 0.0, since: [String: Double] = [:]
+            house.settle([], kinds: kinds, greeting: true)
+            for tick in 0..<8_000 {
+                if tick % 20 == 0 {
+                    switch Int.random(in: 0..<10, using: &dice) {
+                    case 0, 1: all.append(session("s\(tick)", Bool.random(using: &dice) ? .claude : .codex, [.working, .waiting, .resting].randomElement(using: &dice)!))
+                    case 2: if !all.isEmpty { all.remove(at: Int.random(in: 0..<all.count, using: &dice)) }
+                    case 3, 4: if let i = all.indices.randomElement(using: &dice) { all[i].state = [.working, .waiting, .resting].randomElement(using: &dice)! }
+                    case 5, 6: if let i = all.indices.randomElement(using: &dice) { all[i].children = (0..<Int.random(in: 0...9, using: &dice)).map { .init(id: "k\($0)", title: "t") } }
+                    case 7: if tick % 3000 == 0 { all = [] }
+                    default: house.tap(at: CGPoint(x: CGFloat.random(in: -10...330, using: &dice), y: CGFloat.random(in: -10...200, using: &dice)))
+                    }
+                    house.update(all, kinds: kinds)
+                }
+                house.advance(by: 0.05); clock += 0.05
+                XCTAssertEqual(Set(house.cats.map(\.id)).count, house.cats.count)
+                for cat in house.cats {
+                    func lasts(_ what: Bool, _ name: String, _ limit: Double) {
+                        let key = cat.id + name
+                        guard what else { since[key] = nil; return }
+                        let start = since[key] ?? clock
+                        since[key] = start
+                        if clock - start > limit { XCTFail("seed \(seed), \(Int(clock)) s: \(name) \(cat.act), kitten \(cat.isKitten)"); since[key] = clock }
+                    }
+                    lasts((cat.lift > 0.5 || cat.rotation != 0) && !cat.isAirborne && !cat.riding, "in the air", 0.6)
+                    lasts(cat.layer == nil && cat.y < 105 && !cat.isAirborne && !cat.riding, "on the wall", 0.3)
+                    lasts(cat.scale < 1 && !cat.leaving && !cat.isArriving, "too small", 0.6)
+                    lasts(cat.isArriving && !cat.leaving, "arriving", 25)
+                    lasts(cat.leaving, "leaving", 45)
+                }
+            }
+            XCTAssertLessThan(house.sprites(theme: HouseTheme(dark: true, look: .line), scale: 1).count, 200)
+        }
+    }
+
+    /// A cat that cannot decide flickers between two acts. It did for minutes
+    /// next to a ball that rolled slowly.
+    func testCatsDoNotDither() {
+        for seed in 1...4 as ClosedRange<UInt64> {
+            var house = CatHouse(seed: seed), changes: [String: [Int]] = [:], last: [String: CatAct] = [:], dithered: [String: Int] = [:]
+            house.settle([session("a", kittens: 3), session("b"), session("c", .codex), session("d", .codex), session("e", .codex, .waiting)], kinds: kinds)
+            for tick in 0..<6_000 {
+                house.advance(by: 0.05)
+                for cat in house.cats {
+                    if last[cat.id] != cat.act { last[cat.id] = cat.act; changes[cat.id, default: []].append(tick) }
+                    if changes[cat.id, default: []].filter({ tick - $0 < 20 }).count > 5 { dithered[cat.id, default: 0] += 1 }
+                }
+            }
+            for (id, ticks) in dithered { XCTAssertLessThan(ticks, 20, "seed \(seed): \(id) dithered for \(Double(ticks) / 20) s of 300") }
+        }
+    }
+
+    /// The ball: every round ends, it stays in its room and comes down again.
+    func testPlayingWithTheBallEnds() throws {
+        for seed in 1...6 as ClosedRange<UInt64> {
+            for start in [30, 120, 225] as [CGFloat] {
+                var house = CatHouse(seed: seed)
+                house.settle([session("a")], kinds: [.claude: .cat])
+                let i = try XCTUnwrap(house.cats.firstIndex { $0.id == "a" })
+                house.cats[i].x = 150; house.cats[i].y = 170; house.cats[i].layer = nil; house.cats[i].place = nil; house.cats[i].lift = 0; house.cats[i].rotation = 0
+                house.cats[i].script = [.yarn(4, .near)]; house.cats[i].elapsed = 0; house.yarn = (start, 0, 0, 0, 1)
+                var ended: Int?, hugged = false
+                for tick in 0..<1200 {
+                    house.advance(by: 0.05)
+                    XCTAssertTrue((10...250).contains(house.yarn.x), "\(house.yarn.x)")
+                    hugged = hugged || house.cats[i].act == .hug
+                    if case .yarn? = house.cats[i].script.first {} else { ended = tick; break }
+                }
+                XCTAssertNotNil(ended, "seed \(seed), ball at \(start)"); XCTAssertTrue(hugged)
+                for _ in 0..<40 { house.advance(by: 0.05) }
+                XCTAssertEqual(house.yarn.lift, 0)
+            }
+        }
+    }
+
+    func testAKittenMissedByOneLookComesBack() throws {
+        for wait in [2, 20, 40, 60, 75, 90] {
+            var house = CatHouse(seed: 5)
+            house.settle([session("a", kittens: 2)], kinds: kinds)
+            house.update([session("a", kittens: 1)], kinds: kinds)
+            for _ in 0..<wait { house.advance(by: 0.05) }
+            house.update([session("a", kittens: 2)], kinds: kinds)
+            for _ in 0..<300 { house.advance(by: 0.05) }
+            let kittens = house.cats.filter(\.isKitten)
+            XCTAssertEqual(kittens.count, 2, "gone for \(wait) ticks")
+            XCTAssertTrue(kittens.allSatisfy { !$0.leaving && $0.scale == 1 })
+        }
+    }
+
+    func testTheMenuBarIsOnlyWhereTheScreenHasOne() {
+        let laptop = (frame: CGRect(x: 0, y: 0, width: 1500, height: 1000), visible: CGRect(x: 0, y: 0, width: 1500, height: 970))
+        let above = (frame: CGRect(x: -200, y: 1000, width: 1900, height: 1080), visible: CGRect(x: -200, y: 1000, width: 1900, height: 1050))
+        XCTAssertTrue(FloatingPlace.isMenuBar(CGPoint(x: 700, y: 985), screens: [laptop, above]))
+        XCTAssertTrue(FloatingPlace.isMenuBar(CGPoint(x: 700, y: 1000), screens: [laptop]))
+        XCTAssertFalse(FloatingPlace.isMenuBar(CGPoint(x: 700, y: 900), screens: [laptop, above]))
+        XCTAssertFalse(FloatingPlace.isMenuBar(CGPoint(x: 700, y: 1400), screens: [laptop, above]), "the middle of the display above")
+        XCTAssertTrue(FloatingPlace.isMenuBar(CGPoint(x: 700, y: 2070), screens: [laptop, above]))
+        XCTAssertFalse(FloatingPlace.isMenuBar(CGPoint(x: 5000, y: 985), screens: [laptop, above]))
+    }
+
+    func testLeavingOrWakingDuringAnEntranceDoesNotStrandTheCat() throws {
+        for ride in CatHouse.Ride.allCases {
+            var house = CatHouse(seed: 9)
+            house.settle([session("a")], kinds: kinds)
+            house.deck = [.ride(ride)]
+            house.update([session("a"), session("new", .codex, .resting)], kinds: kinds)
+            for _ in 0..<12 { house.advance(by: 0.05) }
+            house.tap(at: CGPoint(x: 160, y: 170))
+            house.update([session("a"), session("new", .codex, .working)], kinds: kinds)
+            for _ in 0..<160 { house.advance(by: 0.05) }
+            let cat = try XCTUnwrap(house.cats.first { $0.id == "new" })
+            XCTAssertFalse(cat.isArriving); XCTAssertEqual(cat.scale, 1); XCTAssertLessThan(cat.lift, 30)
+            // The same, but the session ends on the way in.
+            house.deck = [.ride(ride)]
+            house.update([session("a"), session("brief", .codex)], kinds: kinds)
+            for _ in 0..<12 { house.advance(by: 0.05) }
+            house.update([session("a")], kinds: kinds)
+            for _ in 0..<700 { house.advance(by: 0.05) }
+            XCTAssertNil(house.cats.first { $0.id == "brief" }, "\(ride)")
+            XCTAssertTrue(house.props.isEmpty)
+        }
+    }
+
+    func testGreetingBringsTheBusyOnesInWithTheirKittens() throws {
+        var house = CatHouse(seed: 3)
+        house.settle([session("a", kittens: 2), session("b"), session("r", .codex, .resting)], kinds: kinds, greeting: true)
+        XCTAssertEqual(Set(house.cats.filter { $0.isArriving || $0.place == .box && $0.state == .working }.map(\.id)), ["a", "b", "a/k0", "a/k1"])
+        XCTAssertTrue(try XCTUnwrap(house.cats.first { $0.id == "r" }).asleep)
+        for _ in 0..<400 { house.advance(by: 0.05) }
+        XCTAssertTrue(house.cats.allSatisfy { !$0.isArriving && $0.scale == 1 })
+    }
+
+    func testTheLampFollowsItsCordAndSpritesStaySmall() {
+        var house = CatHouse(seed: 3)
+        house.settle([session("a")], kinds: kinds)
+        let dark = HouseTheme(dark: true, look: .line), day = HouseTheme(dark: false, look: .line)
+        func lit(_ theme: HouseTheme) -> Bool { house.sprites(theme: theme, scale: 2).contains { $0.id == "lamp" } }
+        XCTAssertTrue(lit(dark)); XCTAssertFalse(lit(day))
+        house.tap(at: CGPoint(x: 17, y: 24))
+        XCTAssertFalse(lit(dark)); XCTAssertTrue(lit(day))
+        XCTAssertNil(house.laser)
+        let sprites = house.sprites(theme: dark, scale: 2)
+        XCTAssertEqual(Set(sprites.map(\.id)).count, sprites.count, "one layer for each")
+    }
+
+    /// The menu bar ends right above the box, so nothing may stick out.
+    func testTheKittenCountStaysInsideTheMenuBar() throws {
+        for (look, count) in [(RunnerLook.line, 5), (.silhouette, 12), (.line, 3)] {
+            for step in 0..<8 {
+                var picture = RunnerPicture(look: look)
+                picture.figures = [.init(provider: .claude, kind: .cat, mood: PalMood(session: 60, weekly: 60), pose: RunnerPose(move: .walk, step: step), kittens: count)]
+                let k = 4, width = Int(Runners.width) * k, top = 6
+                let c = try XCTUnwrap(CGContext(data: nil, width: width, height: (Int(Runners.height) + top) * k, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                c.translateBy(x: 0, y: CGFloat(c.height)); c.scaleBy(x: CGFloat(k), y: -CGFloat(k)); c.translateBy(x: 0, y: CGFloat(top))
+                picture.draw(in: c, darkBar: true)
+                let data = try XCTUnwrap(c.data).assumingMemoryBound(to: UInt8.self)
+                // One point of the menu bar lies above the box.
+                let outside = (0..<(top - 1) * k * width).contains { data[$0 * 4 + 3] > 40 }
+                XCTAssertFalse(outside, "\(look) with \(count), step \(step)")
+            }
+        }
+    }
+
+    func testKittensComeAndGoWithSubagents() throws {
+        var house = CatHouse(seed: 5)
+        house.settle([session("a")], kinds: kinds)
+        house.update([session("a", kittens: 3)], kinds: kinds)
+        XCTAssertEqual(house.cats.filter(\.isKitten).count, 3)
+        let born = try XCTUnwrap(house.cats.first(where: \.isKitten))
+        XCTAssertEqual(born.x, 171, "out of the basket house")
+        run(&house, 6)
+        XCTAssertTrue(house.cats.filter(\.isKitten).allSatisfy { $0.scale == 1 })
+        house.update([session("a", kittens: 1)], kinds: kinds)
+        run(&house, 14)
+        XCTAssertEqual(house.cats.filter(\.isKitten).map(\.id), ["a/k0"])
+        // The whole family leaves with its session.
+        house.update([], kinds: kinds)
+        run(&house, 40)
+        XCTAssertEqual(house.cats.map(\.id).sorted(), ["home-claude", "home-codex"])
+    }
+
+    func testKittensFollowInSingleFile() throws {
+        var house = CatHouse(seed: 9)
+        house.settle([session("a", kittens: 3)], kinds: kinds)
+        let m = try XCTUnwrap(house.cats.firstIndex { $0.id == "a" })
+        for i in house.cats.indices { house.cats[i].script = []; house.cats[i].riding = false; house.cats[i].layer = nil; house.cats[i].lift = 0; house.cats[i].free = false }
+        house.cats[m].x = 40; house.cats[m].y = 170; house.cats[m].place = nil
+        for i in house.cats.indices where house.cats[i].isKitten { house.cats[i].x = 30; house.cats[i].y = 172 }
+        house.cats[m].script = [.go(CGPoint(x: 240, y: 170), 24)]
+        run(&house, 6)
+        let mother = try XCTUnwrap(house.cats.first { $0.id == "a" }), kittens = house.cats.filter(\.isKitten).sorted { $0.order < $1.order }
+        XCTAssertGreaterThan(mother.x, 120)
+        XCTAssertEqual(kittens.map(\.x), kittens.map(\.x).sorted(by: >), "first kitten first")
+        XCTAssertLessThan(kittens[0].x, mother.x)
+        XCTAssertLessThan(mother.x - kittens[2].x, 110, "nobody is left behind")
+    }
+
+    /// Feet that carry weight stay where they are while the body moves on.
+    func testFeetDoNotSlide() {
+        let size: CGFloat = 1.24, steps = 200
+        var slid: CGFloat = 0, stance = 0
+        for n in 0..<steps {
+            let u = CGFloat(n) / CGFloat(steps), next = CGFloat(n + 1) / CGFloat(steps)
+            let a = CatPose.at(.walk, u).hind.0, b = CatPose.at(.walk, next).hind.0
+            guard a.y >= 20, b.y >= 20, b.x < a.x else { continue }
+            stance += 1
+            slid = max(slid, abs((b.x - a.x) * size + (next - u) * CatPose.walkStride * size))
+        }
+        XCTAssertGreaterThan(stance, 110)
+        XCTAssertLessThan(slid, 0.001)
+    }
+
+    func testPettingAndLaser() throws {
+        var house = CatHouse(seed: 2)
+        house.settle([session("a"), session("b", .codex)], kinds: kinds)
+        let cat = try XCTUnwrap(house.cats.first { $0.layer == nil })
+        XCTAssertNotNil(house.label(at: CGPoint(x: cat.x, y: cat.y - cat.lift - 9 * cat.size)))
+        XCTAssertNil(house.label(at: CGPoint(x: 100, y: 5)))
+        house.tap(at: CGPoint(x: cat.x, y: cat.y - cat.lift - 9 * cat.size))
+        XCTAssertTrue(house.cats.contains { $0.emote != nil })
+        XCTAssertNil(house.laser)
+        // A clear spot on the floor.
+        let clear = try XCTUnwrap(stride(from: 30, through: 290, by: 10).map { CGPoint(x: $0, y: 172) }.first { house.label(at: $0) == nil })
+        for i in house.cats.indices { house.cats[i].layer = nil; house.cats[i].place = nil; house.cats[i].script = [.act(.sit, 9, nil)]; house.cats[i].act = .sit; house.cats[i].y = 172 }
+        house.tap(at: clear)
+        if house.laser != nil {
+            run(&house, 3.2)
+            XCTAssertTrue(house.cats.contains { abs($0.x - clear.x) < 45 }, "someone chases it")
+        }
+        run(&house, 7)
+        XCTAssertNil(house.laser)
+    }
+
+    func testTooManySessionsAreCounted() {
+        var house = CatHouse(seed: 1)
+        house.settle((0..<15).map { session("s\($0)", $0 % 2 == 0 ? .claude : .codex, $0 < 3 ? .working : .resting, kittens: $0 == 0 ? 9 : 0) }, kinds: kinds)
+        XCTAssertEqual(house.cats.filter { !$0.isKitten }.count, CatHouse.maxAdults)
+        XCTAssertEqual(house.hiddenAdults, 3)
+        XCTAssertEqual(house.cats.filter(\.isKitten).count, CatHouse.maxKittens)
+    }
+
+    func testMenuBarMotherCarriesHerKittensWithoutGrowing() {
+        let now = Date(timeIntervalSinceReferenceDate: 820_000_000), mood = PalMood(session: 50, weekly: 50)
+        var stage = RunnerStage(now: now) { $0.upperBound }
+        stage.update([.init(provider: .claude, kind: .cat, mood: mood, stale: false, kittens: 4), .init(provider: .codex, kind: .cat, mood: mood, stale: false)], now: now)
+        let picture = stage.picture(at: now)
+        XCTAssertEqual(picture.figures.map(\.kittens), [4, 0])
+        XCTAssertEqual(picture.figures[0].pose.move, .walk, "working, even before a token is written")
+        XCTAssertEqual(picture.width, RunnerPicture.width(count: 2))
+        stage.advance(to: now.addingTimeInterval(200))
+        XCTAssertNil(stage.scene, "no somersaults with little ones on board")
     }
 }

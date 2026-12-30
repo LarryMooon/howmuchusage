@@ -3,7 +3,7 @@ import UsageCore
 
 enum AppInfo {
     static var version: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.7.0-dev"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.8.0-dev"
     }
 }
 
@@ -93,6 +93,14 @@ final class AppSettings: ObservableObject {
         static let claudeRunner = "claudeRunner"
         static let codexRunner = "codexRunner"
         static let seenNews = "seenNews"
+        static let showHouse = "showHouse"
+        static let floating = "floating"
+        static let floatFolded = "floatFolded"
+        static let floatHouse = "floatHouse"
+        static let floatRows = "floatRows"
+        static let floatAway = "floatAway"
+        static let floatOpacity = "floatOpacity"
+        static let floatPlace = "floatPlace"
         static let reduceMotion = "reduceMotion"
         static let palNumbers = "palNumbers"
         static let autoUpdate = "autoUpdate"
@@ -138,6 +146,54 @@ final class AppSettings: ObservableObject {
         provider == .claude ? claudeRunner : codexRunner
     }
 
+    /// Who lives in the house: the services shown.
+    var houseKinds: [Provider: RunnerKind] {
+        Dictionary(uniqueKeysWithValues: displayMode.providers.map { ($0, runner(for: $0)) })
+    }
+
+    /// The cat house at the bottom of the popover.
+    @Published var showHouse: Bool {
+        didSet { defaults.set(showHouse, forKey: Key.showHouse) }
+    }
+
+    /// The usage is out of the menu bar, in its own window on top.
+    @Published var floating: Bool {
+        didSet { if floating != oldValue { defaults.set(floating, forKey: Key.floating) } }
+    }
+
+    /// That window is folded to one line.
+    @Published var floatFolded: Bool {
+        didSet { if floatFolded != oldValue { defaults.set(floatFolded, forKey: Key.floatFolded) } }
+    }
+
+    /// It shows the cat house.
+    @Published var floatHouse: Bool {
+        didSet { if floatHouse != oldValue { defaults.set(floatHouse, forKey: Key.floatHouse) } }
+    }
+
+    /// It shows a bar for every limit; otherwise the menu bar's one line.
+    @Published var floatRows: Bool {
+        didSet { if floatRows != oldValue { defaults.set(floatRows, forKey: Key.floatRows) } }
+    }
+
+    static let opacities: ClosedRange<Double> = 0.25...1
+
+    @Published var floatOpacity: Double {
+        didSet { defaults.set(floatOpacity, forKey: Key.floatOpacity) }
+    }
+
+    /// Put away with a click on the menu bar icon; kept over a relaunch.
+    var floatAway: Bool {
+        get { defaults.bool(forKey: Key.floatAway) }
+        set { defaults.set(newValue, forKey: Key.floatAway) }
+    }
+
+    /// Which corner of it stays put (right, bottom) and where that is.
+    var floatPlace: [Double] {
+        get { defaults.array(forKey: Key.floatPlace) as? [Double] ?? [] }
+        set { defaults.set(newValue, forKey: Key.floatPlace) }
+    }
+
     /// Hold the pals still even when the system allows motion.
     @Published var reduceMotion: Bool {
         didSet { defaults.set(reduceMotion, forKey: Key.reduceMotion) }
@@ -179,7 +235,13 @@ final class AppSettings: ObservableObject {
         claudePal = PalKind(rawValue: defaults.string(forKey: Key.claudePal) ?? "") ?? .fox
         codexPal = PalKind(rawValue: defaults.string(forKey: Key.codexPal) ?? "") ?? .cat
         claudeRunner = RunnerKind(rawValue: defaults.string(forKey: Key.claudeRunner) ?? "") ?? .cat
-        codexRunner = RunnerKind(rawValue: defaults.string(forKey: Key.codexRunner) ?? "") ?? .puppy
+        codexRunner = RunnerKind(rawValue: defaults.string(forKey: Key.codexRunner) ?? "") ?? .cat
+        showHouse = defaults.object(forKey: Key.showHouse) as? Bool ?? true
+        floating = defaults.bool(forKey: Key.floating)
+        floatFolded = defaults.bool(forKey: Key.floatFolded)
+        floatHouse = defaults.object(forKey: Key.floatHouse) == nil || defaults.bool(forKey: Key.floatHouse)
+        floatRows = defaults.object(forKey: Key.floatRows) == nil || defaults.bool(forKey: Key.floatRows)
+        floatOpacity = min(1, max(Self.opacities.lowerBound, defaults.object(forKey: Key.floatOpacity) as? Double ?? 1))
         reduceMotion = defaults.bool(forKey: Key.reduceMotion)
         palNumbers = defaults.bool(forKey: Key.palNumbers)
         autoUpdate = defaults.object(forKey: Key.autoUpdate) as? Bool ?? true
@@ -196,7 +258,8 @@ final class AppSettings: ObservableObject {
     }
 
     /// Counts releases with something worth announcing. 1: the new styles.
-    static let news = 1
+    /// 2: the cat house.
+    static let news = 2
 
     /// `-HMUShowNews YES` shows it again, for a check.
     var hasUnseenNews: Bool {

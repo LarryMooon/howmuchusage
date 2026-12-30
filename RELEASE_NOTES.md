@@ -1,5 +1,16 @@
 # Howmuchusage Release Notes
 
+## 2.8.0
+
+- The popover is now mostly a cat house. Every Claude Code and Codex session on this Mac is a cat (or a puppy, bunny or fox): working ones roam and play, resting ones sleep on the sofa, the cat tower or in a box, and one that waits for your answer shows a question mark. Running subagents follow along as kittens. Above the house there is one line for each limit.
+- New sessions make an entrance: walking, running or leaping in, out of the box, on a robot vacuum, in a basket, on a balloon or out of a present.
+- They play with a ball of yarn the way cats do: creep up, wiggle, pounce, bat it away, and hug and kick it on their backs.
+- Rest the pointer on a cat for its name, click it to pet it, click the floor for a laser to chase, and click the lamp to switch it.
+- In dark mode the curtains are closed and the lamps are on.
+- Drag the title out of the popover, or click the button next to it, for a window that stays on top. It lines up with the corners of the screen, can be see-through, and folds: bars and house, one line and house, bars only, or a single line. The menu bar then keeps just an icon. Drop the window on the menu bar to put it back.
+- Kittens ride on their mother in the menu bar while subagents run. The item does not get wider.
+- Settings fit on one screen with pictures to pick from; everything rare is under Advanced.
+
 ## 2.7.0
 
 - Two new menu bar styles: Silhouette, smooth animals that run faster the busier you are, and Line art, the same animals drawn with one line. Pick a cat, puppy, bunny or fox for each service. The pixel pals and the bars are still there.
