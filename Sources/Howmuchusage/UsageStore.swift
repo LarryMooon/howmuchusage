@@ -67,6 +67,8 @@ final class UsageStore: ObservableObject {
     /// Claude Code and Codex sessions of this Mac, for the cat house and the
     /// kittens in the menu bar.
     @Published private(set) var sessions: [AgentSession] = []
+    /// The Mac is busy and the user wants fewer frames then.
+    @Published private(set) var takesItEasy = false
     /// The house is on screen: look more often.
     func houseShown() { checkSessions() }
     private let sessionScanner = AgentSessionScanner()
@@ -88,6 +90,8 @@ final class UsageStore: ObservableObject {
     private var wakers: [Provider: Waker] = [.claude: Waker(), .codex: Waker()]
     private var clock: Timer?
     private var activityTimer: Timer?
+    private var workloadTimer: Timer?
+    private let workload = WorkloadMonitor()
     private var lastCodexLogChange: Date?
     private var lastBridgeChange: Date?
     private let pathMonitor = NWPathMonitor()
@@ -134,11 +138,12 @@ final class UsageStore: ObservableObject {
 
         clock = repeatingTimer(interval: 15) { [weak self] in self?.now = Date() }
         activityTimer = repeatingTimer(interval: 10) { [weak self] in self?.checkLocalActivity() }
+        workloadTimer = repeatingTimer(interval: 5) { [weak self] in self?.checkWorkload() }
         checkSessions()
         sessionTimer = repeatingTimer(interval: 2) { [weak self] in
             guard let self else { return }
             self.sessionTurn += 1
-            if HouseCanvas.isAnyVisible || self.sessionTurn % 3 == 0 { self.checkSessions() }
+            if HouseCanvas.isAnyVisible && !self.takesItEasy || self.sessionTurn % 3 == 0 { self.checkSessions() }
         }
 
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -645,6 +650,18 @@ final class UsageStore: ObservableObject {
         } else {
             update(.codex) { $0.connection = .failing(error ?? "Sign-in did not complete.") }
         }
+    }
+
+    /// The Mac is busy: the cats make do with fewer frames.
+    func checkWorkload() {
+        // Nothing to spare where nothing moves.
+        guard settings.easeWhenBusy, !settings.reduceMotion, settings.menuBarStyle.hasCharacters || HouseCanvas.isAnyVisible else {
+            workload.forget()
+            if takesItEasy { takesItEasy = false }
+            return
+        }
+        let easy = workload.look()
+        if easy != takesItEasy { takesItEasy = easy }
     }
 
     // MARK: - Helpers

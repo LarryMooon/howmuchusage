@@ -102,6 +102,7 @@ final class AppSettings: ObservableObject {
         static let floatOpacity = "floatOpacity"
         static let floatPlace = "floatPlace"
         static let reduceMotion = "reduceMotion"
+        static let easeWhenBusy = "easeWhenBusy"
         static let palNumbers = "palNumbers"
         static let autoUpdate = "autoUpdate"
         static let claudeConnected = "claudeConnected"
@@ -199,6 +200,11 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(reduceMotion, forKey: Key.reduceMotion) }
     }
 
+    /// Fewer frames while the Mac is busy, hot or saving power. Off unless asked for.
+    @Published var easeWhenBusy: Bool {
+        didSet { defaults.set(easeWhenBusy, forKey: Key.easeWhenBusy) }
+    }
+
     /// Percentages beside the pals: Claude's on the left, Codex's on the right.
     @Published var palNumbers: Bool {
         didSet { defaults.set(palNumbers, forKey: Key.palNumbers) }
@@ -250,6 +256,7 @@ final class AppSettings: ObservableObject {
         floatRows = defaults.object(forKey: Key.floatRows) == nil || defaults.bool(forKey: Key.floatRows)
         floatOpacity = min(1, max(Self.opacities.lowerBound, defaults.object(forKey: Key.floatOpacity) as? Double ?? 1))
         reduceMotion = defaults.bool(forKey: Key.reduceMotion)
+        easeWhenBusy = defaults.bool(forKey: Key.easeWhenBusy)
         palNumbers = defaults.bool(forKey: Key.palNumbers)
         autoUpdate = defaults.object(forKey: Key.autoUpdate) as? Bool ?? true
         claudeConnected = defaults.bool(forKey: Key.claudeConnected)

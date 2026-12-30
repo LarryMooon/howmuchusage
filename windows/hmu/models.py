@@ -12,6 +12,27 @@ TAGS = {"claude": "CL", "codex": "CX"}
 USAGE_URLS = {"claude": "https://claude.ai/settings/usage", "codex": "https://chatgpt.com/codex/settings/usage"}
 
 
+class Workload:
+    """Workload.swift: whether the computer has better things to do than draw
+    cats smoothly. Slow to change its mind, so a short burst does not show."""
+    HIGH, LOW, PATIENCE = 0.7, 0.5, 15.0
+
+    def __init__(self): self.busy, self.lasting = False, 0.0
+
+    def note(self, load, strained, seconds):
+        """`load` is 0...1 of all cores over the last `seconds`; `strained`
+        means saving power, which counts at once."""
+        if strained:
+            self.busy, self.lasting = True, 0.0
+            return
+        if not (load < self.LOW if self.busy else load >= self.HIGH):
+            self.lasting = 0.0
+            return
+        self.lasting += seconds
+        if self.lasting >= self.PATIENCE:
+            self.busy, self.lasting = not self.busy, 0.0
+
+
 def rnd(v):
     """Swift's rounded(): halves away from zero."""
     return math.floor(v + 0.5) if v >= 0 else math.ceil(v - 0.5)

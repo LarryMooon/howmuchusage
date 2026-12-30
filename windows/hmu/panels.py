@@ -130,6 +130,10 @@ class SettingsPart:
         y += 32
         if s.has_characters or s.showHouse or s.floating:
             y = row(y, t("움직임 줄이기", "Reduce motion"), s.reduceMotion, lambda: s.toggle("reduceMotion")) + 2
+            if not s.reduceMotion:
+                y = row(y, t("바쁠 때만 줄이기", "Ease off when busy"), s.easeWhenBusy, lambda: s.toggle("easeWhenBusy"),
+                        t("지금 줄이는 중이에요", "Easing off right now") if self.app.easy
+                        else t("PC가 바쁘거나 배터리 절약 모드면 덜 부드럽게", "Fewer frames while the PC is busy or saving battery")) + 2
         y = rule(y)
         y = row(y, t("Claude Code statusline 힌트", "Claude Code statusline hint"), self.bridged, self._toggle_bridge,
                 t("이 PC에서 Claude Code를 쓸 때 바로 갱신", "Instant updates while Claude Code runs on this PC"))

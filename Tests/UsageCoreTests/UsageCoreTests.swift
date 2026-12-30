@@ -1225,6 +1225,20 @@ final class CatHouseTests: XCTestCase {
         XCTAssertFalse(FloatingPlace.isMenuBar(CGPoint(x: 5000, y: 985), screens: [laptop, above]))
     }
 
+    func testOnlyLastingWorkCountsAsBusy() {
+        var work = Workload()
+        func note(_ load: Double, _ seconds: Double, strained: Bool = false) { for _ in 0..<Int(seconds / 5) { work.note(load: load, strained: strained, over: 5) } }
+        note(0.95, 10); XCTAssertFalse(work.isBusy, "a short burst")
+        note(0.2, 5); note(0.95, 10); XCTAssertFalse(work.isBusy, "two bursts are not one long one")
+        note(0.95, 5); XCTAssertTrue(work.isBusy)
+        note(0.6, 60); XCTAssertTrue(work.isBusy, "in between it stays as it is")
+        note(0.3, 10); XCTAssertTrue(work.isBusy); note(0.3, 5); XCTAssertFalse(work.isBusy)
+        note(0.6, 60); XCTAssertFalse(work.isBusy)
+        // Hot, or saving power: at once, and until it has been calm for a while.
+        note(0.1, 5, strained: true); XCTAssertTrue(work.isBusy)
+        note(0.1, 10); XCTAssertTrue(work.isBusy); note(0.1, 5); XCTAssertFalse(work.isBusy)
+    }
+
     func testTheToolTipBelongsToTheItemOnly() {
         let laptop = (frame: CGRect(x: 0, y: 0, width: 2056, height: 1329), visible: CGRect(x: 0, y: 0, width: 2056, height: 1290))
         let above = (frame: CGRect(x: -200, y: 1329, width: 1920, height: 1080), visible: CGRect(x: -200, y: 1329, width: 1920, height: 1050))

@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 
 from . import figures, text, win
 from .house_view import HouseCanvas
+from .models import Workload
 from .panels import AUTHOR, NewsPanel, UsagePanel
 from .settings import NEWS
 from .store import Store
@@ -356,7 +357,8 @@ class App(QObject):
         self.settings = settings
         self.store = store or Store(settings, HouseCanvas.any_visible)
         self.figures = figures.Figures(self.store)
-        self.busy = self.unseen = self.still = self.was_floating = False
+        self.busy = self.unseen = self.still = self.easy = self.was_floating = False
+        self.workload, self._times = Workload(), None
         self.colors, self.bar_colors = Colors(not win.light()), Colors(not win.light(True))
         self.icon_key, self._queued = None, False
 
@@ -430,6 +432,7 @@ class App(QObject):
                 if sheet.isVisible():
                     sheet.panel.refresh()
         on = not self.unseen and (self.floating.shows_figures if s.floating else True)
+        self.figures.easy = self.easy
         self.figures.update(self.still, on, s.floating)
         self.floating.apply()
         self.strip.place()
@@ -463,6 +466,8 @@ class App(QObject):
         self._beat_turn += 1
         if not self.settings.floating:
             self.strip.place()
+        if self._beat_turn % 5 == 0:
+            self._look_at_load()
         if self._beat_turn % 3:
             return
         dark, bar = not win.light(), not win.light(True)
@@ -473,6 +478,22 @@ class App(QObject):
             self.render()
             if back:
                 QTimer.singleShot(4000, self._news_if_due)
+
+    def _look_at_load(self):
+        """The PC is busy and the user wants fewer frames then."""
+        s = self.settings
+        # Nothing to spare where nothing moves.
+        if s.easeWhenBusy and not self.still and (s.has_characters or HouseCanvas.any_visible()):
+            last, self._times = self._times, win.system_times()
+            if last and self._times and self._times[1] > last[1]:
+                self.workload.note((self._times[0] - last[0]) / (self._times[1] - last[1]), win.saving_power(), 5.0)
+            easy = self.workload.busy
+        else:
+            self.workload, self._times, easy = Workload(), None, False
+        if easy != self.easy:
+            self.easy = self.store.easy = easy
+            HouseCanvas.ease(easy)
+            self.render()
 
     def _watch_front(self):
         """The taskbar covers the strip when it comes forward; do not wait for

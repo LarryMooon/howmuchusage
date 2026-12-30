@@ -83,6 +83,7 @@ class Store(QObject):
         self.bridge, self.scanner = local.Bridge(), local.SessionScanner()
         self.loops = {p: Loop(self, lambda p=p: self._refresh(p)) for p in PROVIDERS}
         self._scanning = self._metering = False
+        self.easy = False  # the PC is busy: look for sessions less often
         self._turn = self._activity_turn = 0
         self._log_seen = self._bridge_seen = None
         self._note = QTimer(self, singleShot=True, interval=6000, timeout=self._clear_note)
@@ -450,7 +451,7 @@ class Store(QObject):
 
     def _session_turn(self):
         self._turn += 1
-        if self.house_visible() or self._turn % 3 == 0:
+        if self.house_visible() and not self.easy or self._turn % 3 == 0:
             self.check_sessions()
 
     def check_sessions(self):
