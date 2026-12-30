@@ -36,6 +36,8 @@ A Windows port of [LarryMooon's Mac app](https://github.com/LarryMooon/howmuchus
 
 Everything is drawn by the same code as on the Mac, line by line, and compared with the pictures of the port kit. For a new version: `git diff v2.8.1 vNEXT -- Sources`.
 
+For a new Windows version, set `VERSION` in `hmu/providers.py` and `latest.json` here to the same number; the app looks at that file on `main`.
+
 Tests: `python -X utf8 tests/test_house.py`, `test_rules.py`, `test_windows.py`. They ask no server and leave the settings alone.
 
 Settings and the last values are in `%LOCALAPPDATA%\Howmuchusage\settings.json`. Logins are only read where Claude Code and Codex keep them, and only sent to their own service.

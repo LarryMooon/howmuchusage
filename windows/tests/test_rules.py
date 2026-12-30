@@ -235,6 +235,38 @@ def test_sessions():
         assert scan()[0].state == "waiting"
 
 
+def test_versions():
+    """Windows has its own file; none there yet is no error."""
+    here = Path(P.__file__).resolve().parent.parent / "latest.json"
+    assert json.loads(here.read_text("utf-8"))["version"] == P.VERSION and P.MANIFEST.endswith("/main/windows/latest.json")
+    from hmu import store
+    s = store.Store.__new__(store.Store)
+    store.QObject.__init__(s)
+    s.update = s.update_note = None
+    s.settings = type("Settings", (), {"autoUpdate": True})
+
+    def background(work, done):
+        try:
+            value, error = work(), None
+        except P.Problem as e:
+            value, error = None, e
+        done(value, error)
+    s.background = background
+
+    def ask(status, data, manual):
+        def run(_, asked):
+            s.check_update(manual)
+            assert [a[0] for a in asked] == [P.MANIFEST]
+        s.update_note = None
+        with_server(lambda *_: (status, data, None), run)
+        return s.update, s.update_note
+    assert ask(404, b"", False) == (None, None)
+    update, note = ask(404, b"", True)
+    assert update is None and note and "404" not in note
+    assert ask(500, b"", False) == (None, None) and "500" in ask(500, b"", True)[1]
+    assert ask(200, here.read_bytes(), False)[0] is None and ask(200, b'{"version":"2.10.0"}', False)[0] == "2.10.0"
+
+
 def test_find_claude():
     import os
     from hmu import store

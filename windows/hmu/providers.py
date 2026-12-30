@@ -428,14 +428,18 @@ class Codex:
             self.login_done(bool(params.get("success")), params.get("error"))
 
 
-# The author's releases. The Mac app installs them by itself; here it only
-# says that there is one.
-MANIFEST = "https://raw.githubusercontent.com/LarryMooon/howmuchusage/main/Downloads/latest.json"
+# The version for Windows has its own file: a release for the Mac alone is no
+# news here. The Mac app installs new versions by itself; here it only says
+# that there is one. Keep windows/latest.json and VERSION the same.
+MANIFEST = "https://raw.githubusercontent.com/LarryMooon/howmuchusage/main/windows/latest.json"
 RELEASES = "https://github.com/LarryMooon/howmuchusage/releases/latest"
 
 
 def latest_version():
+    """None while nothing has been published there."""
     status, data, _ = _http(MANIFEST, {})
+    if status == 404:
+        return None
     try:
         version = json.loads(data)["version"] if status == 200 else None
         if version and all(p.isdigit() for p in version.split(".")):

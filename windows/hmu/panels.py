@@ -41,7 +41,7 @@ class SettingsPart:
                   t("작업 표시줄에는 아이콘만 남고, 사용량은 항상 위에 뜨는 창에 보여요.", "The usage moves to a window that stays on top; the taskbar keeps an icon.")),
                  ("power", t("로그인할 때 켜기", "Open at login"), self.at_login, self._toggle_login, ""),
                  ("download", t("새 버전 알림", "Tell me about new versions"), s.autoUpdate, lambda: s.toggle("autoUpdate"),
-                  t("원작에 새 버전이 나오면 알려줘요. 설치는 저절로 되지 않아요.", "Says when the original has a new version. It does not install it."))]
+                  t("윈도우판에 새 버전이 나오면 알려줘요. 설치는 저절로 되지 않아요.", "Says when there is a new version for Windows. It does not install it."))]
         if not self.measuring:
             p.setPen(Qt.NoPen)
             p.setBrush(c.ink(0.05))

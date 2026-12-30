@@ -69,7 +69,7 @@ class Store(QObject):
         self.now, self.sessions, self.levels = time.time(), [], {}
         self.double_end = self.refresh_note = None
         self.no_claude = False  # asked for, but not installed
-        self.update, self.update_note = None, None  # a newer version of the original
+        self.update, self.update_note = None, None  # a newer version for Windows
         self.quitting = False
         self._back.connect(self._run_back)
         self.claude = Claude(auto_refresh=settings.claudeAutoRefresh)
@@ -471,7 +471,9 @@ class Store(QObject):
             self.changed.emit()
 
         def done(version, error):
-            if error is None:
+            if error is None and version is None:
+                self.update_note = text.t("아직 알릴 새 버전이 없어요", "No new version yet") if manual else None
+            elif error is None:
                 self.update = version if is_newer(version, VERSION) else None
                 self.update_note = text.t(f"새 버전 {version}", f"Version {version} is available") if self.update else text.t("최신 버전", "Up to date")
             elif manual:
