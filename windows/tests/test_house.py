@@ -195,6 +195,19 @@ def test_feet():
     assert n > 110 and slid < 0.001
 
 
+def test_far_paws():
+    # The rim of the far front paw of a sitting cat, in every look.
+    from hmu.catart import CatArt
+    from hmu.cg import bitmap
+    pose = catpose.at("sit", 0)
+    def rim(theme):
+        image = bitmap(400, 300, 10, 10, lambda c: CatArt("cat", "socks", 0xFF9C52, theme).draw(pose, c), 0, -6)
+        return image.pixelColor(round((pose[20] + 2.3) * 10), round((pose[21] - 0.95 + 6) * 10))
+    night, day = Theme(True, "line"), Theme(False, "line")
+    assert rim(night).name() == night.contour.name(), rim(night).name()
+    assert rim(day).name() == day.tone(0.72).name(), rim(day).name()
+
+
 def test_petting_and_laser():
     h = CatHouse(2); h.settle([S("a"), S("b", "codex")], KINDS); c = next(c for c in h.cats if c.layer is None)
     at = (c.x, c.y - c.lift - 9 * c.size); assert h.label(at) and not h.label((100, 5))

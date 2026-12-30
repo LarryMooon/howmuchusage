@@ -20,6 +20,9 @@ public struct HouseTheme: Hashable, Sendable {
     /// outline: dark cats lose their faces there.
     var fur: CGColor { dark && line ? Runners.color(0xFFF6EA) : tone(0) }
     var contour: CGColor { dark && line ? Runners.color(0x14151B) : tone(1) }
+    /// The far legs' outline: a little softer by day. In a dark room tones run
+    /// toward cream, a pale rim around the paws, so there it is plain black too.
+    var farContour: CGColor { dark && line ? contour : tone(0.72) }
 
     public func tone(_ t: CGFloat, alpha: CGFloat = 1) -> CGColor {
         func channel(_ shift: UInt32) -> CGFloat {
@@ -130,7 +133,7 @@ struct CatArt {
         // Far legs.
         let farFront = A.leg(p(shoulder.x + 0.8, shoulder.y), pose.front.1, hind: false, thickness: 0.92)
         let farHind = A.leg(p(haunch.x + 0.8, haunch.y), pose.hind.1, hind: true, thickness: 0.92)
-        mass([farFront, farHind], theme.tone(0.66), edge: theme.tone(0.72))
+        mass([farFront, farHind], theme.tone(0.66), edge: theme.farContour)
         c.saveGState(); c.setAlpha(line ? 1 : 0.7)
         sock(pose.front.1, farFront, chest, pose.chestR); sock(pose.hind.1, farHind, hip, pose.hipR)
         c.restoreGState()
