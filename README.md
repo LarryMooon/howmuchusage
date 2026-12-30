@@ -67,7 +67,7 @@ the cats sit on the taskbar, left of the clock. It needs Windows 11 and
 2. Double-click `windows\시작.bat`. The first time it installs PySide6 with pip.
 3. Click the cat and connect Claude. It reads the login of Claude Code on that PC.
 
-It tells you about new versions but does not install them. More, in Korean:
+It keeps itself up to date (Settings › Update automatically). More, in Korean:
 [windows/README.md](windows/README.md).
 
 ## What it shows

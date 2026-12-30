@@ -40,8 +40,8 @@ class SettingsPart:
                  ("window", t("창으로 띄우기", "Floating window"), s.floating, lambda: s.toggle("floating"),
                   t("작업 표시줄에는 아이콘만 남고, 사용량은 항상 위에 뜨는 창에 보여요.", "The usage moves to a window that stays on top; the taskbar keeps an icon.")),
                  ("power", t("로그인할 때 켜기", "Open at login"), self.at_login, self._toggle_login, ""),
-                 ("download", t("새 버전 알림", "Tell me about new versions"), s.autoUpdate, lambda: s.toggle("autoUpdate"),
-                  t("윈도우판에 새 버전이 나오면 알려줘요. 설치는 저절로 되지 않아요.", "Says when there is a new version for Windows. It does not install it."))]
+                 ("download", t("자동 업데이트", "Update automatically"), s.autoUpdate, lambda: s.toggle("autoUpdate"),
+                  t("새 버전이 나오면 받아서 검사하고, 창이 닫혀 있을 때 바꾼 뒤 다시 켜져요. 끄면 알려주기만 해요.", "Gets and checks new versions, puts them in while the window is closed and starts again. Off: it only tells you."))]
         if not self.measuring:
             p.setPen(Qt.NoPen)
             p.setBrush(c.ink(0.05))
@@ -364,8 +364,11 @@ class UsagePanel(Panel, SettingsPart):
             if not self.measuring:
                 icon(p, "download", m + 6, y + 10, 12, c.primary)
             self.text(p, t(f"새 버전 {st.update}", f"Version {st.update} is available"), m + 18, y, 11, height=20)
-            label = t("보러 가기", "Open")
-            self.push_button(p, label, m + w - advance(label, 11) - 18, y, st.open_release)
+            if st.updating == "getting":
+                self.text(p, t("받는 중…", "Getting it…"), m, y, 11, color=c.secondary, width=w, height=20, align="right")
+            else:
+                label = t("업데이트", "Update")
+                self.push_button(p, label, m + w - advance(label, 11) - 18, y, st.install_update)
             y += 20
         if s.floatHouse if self.floating else s.showHouse:
             self.house_y = round(y + 4)

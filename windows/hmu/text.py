@@ -65,6 +65,11 @@ UNREADABLE = "Claude Code's saved login can't be read (it may be damaged). Run `
 FORMAT = "Claude's usage response changed format. This app needs an update; showing the last value."
 RENEWAL = "Claude's login renewal answer was not understood; the login was not changed."
 FORBIDDEN = "This Claude login cannot read usage (403). Use a normal `claude` /login, not a setup token."
+UPDATE_ODD = "The update was not what was announced; nothing was changed."
+UPDATE_BROKEN = "The new version did not start on this PC; this one was kept."
+UPDATE_STUCK = "It could not be put in; a file may be in use. Press Update to try again."
+UPDATE_FOLDER = "The app's folder can't be changed. Get the new version by hand."
+UPDATE_CHECKOUT = "This is a git folder with work of its own. Update it with git pull."
 NO_CLAUDE = "Signing in needs Claude Code, which is not on this PC. Install it, sign in once, then press Retry."
 NO_CODEX = "Codex CLI not found in the usual places. Install it (npm install -g @openai/codex) or locate it."
 CODEX_OUT = "Sign in with ChatGPT to show Codex usage."
@@ -82,6 +87,11 @@ _MESSAGES = {
     FORMAT: "Claude 사용량 응답 형식이 바뀌었어요. 앱 업데이트가 필요해요. 저장된 값을 보여줘요.",
     RENEWAL: "Claude 로그인 갱신 응답을 이해하지 못했어요. 로그인은 그대로예요.",
     FORBIDDEN: "이 Claude 로그인으로는 사용량을 읽을 수 없어요(403). 설정 토큰 말고 `claude`에서 /login 해 주세요.",
+    UPDATE_ODD: "받은 파일이 알려진 것과 달라서 바꾸지 않았어요.",
+    UPDATE_BROKEN: "새 버전이 이 PC에서 켜지지 않아 지금 버전을 그대로 써요.",
+    UPDATE_STUCK: "바꾸지 못했어요. 파일이 쓰이는 중일 수 있어요. 업데이트를 눌러 다시 해 보세요.",
+    UPDATE_FOLDER: "앱 폴더를 바꿀 수 없어요. 새 버전을 직접 받아 주세요.",
+    UPDATE_CHECKOUT: "작업 중인 git 폴더라 그대로 뒀어요. git pull로 업데이트해 주세요.",
     NO_CLAUDE: "로그인하려면 Claude Code가 필요한데 이 PC에 없어요. 설치하고 한 번 로그인한 뒤 ‘다시 시도’를 눌러 주세요.",
     NO_CODEX: "Codex CLI를 찾지 못했어요. 설치(npm install -g @openai/codex)하거나 위치를 지정해 주세요.",
     CODEX_OUT: "Codex 사용량을 보려면 ChatGPT로 로그인해 주세요.",
