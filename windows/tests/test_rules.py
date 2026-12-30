@@ -256,6 +256,38 @@ def test_find_claude():
             local.HOME, os.environ["PATH"] = home, path
 
 
+def test_launcher():
+    """The .bat, with shortcuts of the Microsoft Store first in PATH."""
+    import os
+    import shutil
+    bat = next(Path(P.__file__).resolve().parent.parent.glob("*.bat"))
+    assert b"\r\n" in bat.read_bytes() and bat.read_bytes().count(b"\n") == bat.read_bytes().count(b"\r\n")
+    with tempfile.TemporaryDirectory() as folder:
+        # A space, brackets and Korean, as folders have them.
+        here, store = Path(folder) / "내 폴더 (1)", Path(folder) / "Microsoft/WindowsApps"
+        here.mkdir()
+        store.mkdir(parents=True)
+        for name in ("python.exe", "pythonw.exe"):
+            (store / name).write_bytes(b"")  # starts nothing
+        shutil.copy(bat, here / "start.bat")
+        (here / "howmuchusage.pyw").write_text("import sys\nopen('ran.txt', 'w', encoding='utf-8').write(sys.executable)\n", "utf-8")
+        system = os.environ["SystemRoot"] + "\\System32"
+        real = Path(sys.executable).parent
+
+        def start(*path):
+            env = {**os.environ, "PATH": ";".join(map(str, path))}
+            return subprocess.run(["cmd", "/c", str(here / "start.bat")], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+        out = start(store, real, system)
+        for _ in range(100):
+            if (here / "ran.txt").exists() and (here / "ran.txt").read_text("utf-8"):
+                break
+            time.sleep(0.1)
+        assert out.returncode == 0 and Path((here / "ran.txt").read_text("utf-8")) == real / "pythonw.exe", out
+        out = start(store, system)
+        assert out.returncode == 1 and b"Python is needed" in out.stdout, out
+        time.sleep(0.3)
+
+
 def test_words():
     text.KOREAN = True
     now = time.mktime((2026, 12, 30, 12, 0, 0, 0, 0, -1))
