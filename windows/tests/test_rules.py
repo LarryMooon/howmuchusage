@@ -235,6 +235,55 @@ def test_sessions():
         assert scan()[0].state == "waiting"
 
 
+def test_codex_logs():
+    """Old logs cost nothing, and one taken up again is found within a minute."""
+    import os
+    from datetime import datetime, timedelta
+    with tempfile.TemporaryDirectory() as folder:
+        root, now = Path(folder) / "codex", time.time()
+
+        def log(days, name, age, running=True):
+            path = root / (datetime.fromtimestamp(now) - timedelta(days=days)).strftime("%Y/%m/%d") / f"{name}.jsonl"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"payload": {"id": name, "cwd": "C:\\work\\" + name}}) + '\n{"type":"%s"}\n' % ("task_started" if running else "task_complete"), "utf-8")
+            os.utime(path, (now - age, now - age))
+            return path
+        log(0, "today", 10)
+        old = log(40, "old", 40 * 86400)
+        log(40, "older", 41 * 86400)
+        scanner = local.SessionScanner(Path(folder), root, lambda pid: False)
+        seen = lambda at: {s.name: s.state for s in scanner.scan(at)}  # noqa: E731
+        walked, real = [], local.walk
+
+        def walk(where, suffix, since):
+            walked.append(Path(where) == root)
+            return real(where, suffix, since)
+        local.walk = walk
+        try:
+            assert seen(now) == {"today": "working"} and walked == [True]
+            log(1, "new", 1)
+            assert seen(now + 2) == {"today": "working", "new": "working"}, "a new one shows at once"
+            log(0, "today", 0, running=False)
+            assert seen(now + 4)["today"] == "resting"
+            os.utime(old, (now + 5, now + 5))
+            for later in range(6, 60, 2):
+                seen(now + later)
+            assert seen(now + 60)["old"] == "working", "within a minute"
+            assert walked.count(True) == 2, "everything only once in between"
+            os.utime(old, (now + 64, now + 64))
+            old.write_text(old.read_text("utf-8").replace("task_started", "task_complete"), "utf-8")
+            assert seen(now + 66)["old"] == "resting", "from then on at once"
+            old.unlink()
+            assert "old" not in seen(now + 68)
+            assert "today" not in seen(now + 3700) and seen(now - 500) is not None, "a clock set back does no harm"
+        finally:
+            local.walk = real
+        entry = lambda n, at: json.dumps({"timestamp": datetime.fromtimestamp(at).astimezone().isoformat(), "payload": {"type": "token_count", "info": {"total_token_usage": {"output_tokens": n}, "last_token_usage": {"output_tokens": 5}}}})  # noqa: E731
+        busy = log(0, "busy", 0)
+        busy.write_text(entry(100, now - 30) + "\n" + entry(160, now - 5) + "\n", "utf-8")
+        assert local.output_tokens("codex", now + 1, codex=root) == 65
+
+
 def test_versions():
     """Windows has its own file; none there yet is no error."""
     here = Path(P.__file__).resolve().parent.parent / "latest.json"

@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -56,6 +57,42 @@ def walk(root, suffix, since):
                         yield e.path, s
             except OSError:
                 continue
+
+
+class CodexLogs:
+    """The logs written lately. They lie in folders by day and only ever add
+    up, so all of them are looked through about once a minute, for old sessions
+    taken up again; in between only those known to be in use and the folders of
+    today and yesterday."""
+    EVERY, KEPT = 50, LINGERING
+
+    def __init__(self, root):
+        self.root, self.known, self.full, self.lock = Path(root), {}, None, threading.Lock()
+
+    def since(self, start, now):
+        """[(path, stat)] of files written since then, an hour back at most."""
+        with self.lock:
+            oldest = now - self.KEPT
+            if self.full is None or not 0 <= now - self.full < self.EVERY:
+                self.known, self.full = dict(walk(self.root, ".jsonl", oldest)), now
+            else:
+                for path in list(self.known):
+                    try:
+                        self.known[path] = os.stat(path)
+                    except OSError:
+                        del self.known[path]
+                for days in (0, 1):
+                    folder = self.root / (datetime.fromtimestamp(now) - timedelta(days=days)).strftime("%Y/%m/%d")
+                    self.known.update(walk(folder, ".jsonl", oldest))
+            return [(path, stat) for path, stat in self.known.items() if stat.st_mtime >= max(start, oldest)]
+
+
+_indexes = {}
+
+
+def codex_index(root):
+    """One for everybody who asks about the same folder."""
+    return _indexes.setdefault(str(root), CodexLogs(root))
 
 
 def tail(path, size):
@@ -138,7 +175,7 @@ class SessionScanner:
     def _codex(self, now):
         sessions, children = [], {}
         scratch = os.path.normcase(os.environ.get("TEMP", "\0"))
-        for path, stat in walk(self.codex_root, ".jsonl", now - LINGERING):
+        for path, stat in codex_index(self.codex_root).since(now - LINGERING, now):
             head = self._head(path)
             if not head:
                 continue
@@ -233,7 +270,7 @@ def output_tokens(provider, now, window=60, claude=CLAUDE / "projects", codex=CO
                 largest[key] = max(largest.get(key, 0), nested or _count(usage.get("output_tokens")) or 0)
         return sum(largest.values())
     total = 0
-    for path, _ in walk(codex, ".jsonl", start):
+    for path, _ in codex_index(codex).since(start, now):
         # The log keeps a running total per session; count its growth.
         previous = None
         for entry, when in _lines(path, b'"token_count"'):
