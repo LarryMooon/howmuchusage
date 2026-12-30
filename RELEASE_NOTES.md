@@ -1,5 +1,9 @@
 # Howmuchusage Release Notes
 
+## 2.8.4
+
+- The cats no longer sit inside one another: one to a windowsill, sofa seat, shelf or box, and on the floor they stop beside whoever is already there. Kittens climb on their mother one at a time.
+
 ## 2.8.3
 
 - The tooltip of the menu bar item no longer turns up next to the pointer somewhere else on the screen.

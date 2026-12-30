@@ -20,6 +20,10 @@ from .room import on_lamp
 W, H = 320.0, 190.0
 MAX_ADULTS, MAX_KITTENS, MAX_LITTER = 12, 6, 20
 FLOOR_TOP = 112.0
+# Closer than this (for cats of size 1) they would sit inside one another.
+# Depth counts double: a cat in front hides the one behind.
+ROOM = 22.0
+BOX_AT = (283.0, 181.0)
 STROLL, TROT, DASH = 24.0, 40.0, 128.0
 YARN_ROOM = (22.0, 234.0)
 NAMES = {"claude": "Claude", "codex": "Codex"}
@@ -79,7 +83,7 @@ class Cat:
     __slots__ = ("id", "provider", "mother", "order", "name", "detail", "state", "kind", "coat", "size", "head_scale",
                  "x", "y", "lift", "layer", "place", "bed", "speed", "right", "face", "rotation", "scale",
                  "act", "u", "pose", "blend_from", "blend_act", "blend", "script", "elapsed", "origin", "origin_lift",
-                 "origin_layer", "spun", "hits", "riding", "free", "still", "leaving", "trail", "emote", "blink", "gaze", "rise")
+                 "origin_layer", "spun", "hits", "riding", "free", "still", "seat", "leaving", "trail", "emote", "blink", "gaze", "rise")
 
     def __init__(s, id, provider, name, detail, state, kind, coat, size, head_scale, mother=None):
         s.id, s.provider, s.mother, s.name, s.detail = id, provider, mother, name, detail
@@ -96,6 +100,7 @@ class Cat:
         s.spun, s.hits = 0.0, 0
         s.riding = s.free = s.leaving = False
         s.still, s.trail, s.emote = 0.0, [], None
+        s.seat = None  # where a kitten waits while its mother stays put
         s.blink, s.gaze, s.rise = 2.0, 0.0, 1.0
 
     @property
@@ -269,12 +274,14 @@ class CatHouse:
             cat.right = self.random(0, 1) < 0.5
             cat.face = 1.0 if cat.right else -1.0
         self.cats.append(cat)
+        if not arriving and session.state != "resting":
+            cat.x, cat.y = self._free_spot(cat, (cat.x, cat.y), 999.0)
 
     def _next_entrance(self):
         if not self.deck:
             self.deck = list(ENTRANCES)
             self.rng.shuffle(self.deck)
-        taken = any("box" in (c.place, c.bed) for c in self.cats)
+        taken = self._is_taken("box", "")
         # Nobody jumps out of a box somebody sleeps in.
         for i, e in enumerate(self.deck):
             if not (taken and e == "box"):
@@ -312,8 +319,7 @@ class CatHouse:
                                  ("act", then, 1.0, None)]
 
     def _free_bed(self, cat):
-        taken = {p for c in self.cats if c.id != cat.id for p in (c.bed, c.place) if p}
-        free = [b for b in BEDS if b not in taken]
+        free = [b for b in BEDS if not self._is_taken(b, cat.id)]
         return free[min(len(free) - 1, self.dice(2.99))] if free else "corner"
 
     def _update_kittens(self, session, kind, arriving):
@@ -370,6 +376,142 @@ class CatHouse:
         cat.leaving = cat.free = True
         cat.emote = ("heart", 0.0)
         cat.script = ([("dismount",)] if cat.riding else []) + [("go", (171.0, 156.0), 58.0), ("hop", ((171.0, 151.0), 150.5), 6.0), ("vanish",)]
+
+    # Room for everyone
+
+    def _is_taken(self, place, id):
+        """Somebody else is on a piece of furniture, sleeps there or is on the way."""
+        return any(c.id != id and (c.bed == place or c.place == place or ("arrive", place) in c.script) for c in self.cats)
+
+    @staticmethod
+    def _pause(script, first):
+        """Seconds a script keeps its cat on the spot, from step `first` on."""
+        total = 0.0
+        for step in script[first:]:
+            name = step[0]
+            if name == "act":
+                total += step[2]
+            elif name == "spin":
+                total += step[1]
+            elif name in ("meet", "yarn"):
+                return total + 9
+            elif name != "arrive":
+                return total
+        return total
+
+    @staticmethod
+    def _stop(c):
+        """Where on the floor a cat is, or will next be, for more than a
+        moment, and how far it still has to go. None if not on the floor."""
+        if c.leaving or c.riding:
+            return None
+        at, layer, way, still = (c.x, c.y), c.layer, 0.0, -c.elapsed
+        if c.is_kitten and not c.script:
+            if layer is not None:
+                return None
+            return (at, 0.0) if c.speed == 0 else (c.seat, math.hypot(c.seat[0] - c.x, c.seat[1] - c.y)) if c.seat else None
+        for step in c.script:
+            name = step[0]
+            if name in ("go", "hop", "ride"):
+                to, new = step[1] if name == "hop" else (step[2] if name == "ride" else step[1], None)
+                way += math.hypot(to[0] - at[0], to[1] - at[1])
+                at, layer, still = to, new, 0.0
+            elif name == "act":
+                still += step[2]
+            elif name == "spin":
+                still += step[1]
+            elif name in ("meet", "yarn"):
+                still = 9.0
+            elif name != "arrive":  # mount, dismount, vanish
+                return None
+            if still > 0.8:
+                break
+        return (at, way) if layer is None else None
+
+    def _free_spot(self, me, target, way, ignoring=None):
+        """The point itself if nobody is or will sooner be there, or else the
+        nearest one beside them."""
+        # The box stands on the floor, whoever is in it.
+        others = [(BOX_AT[0], BOX_AT[1], ROOM * (me.size + 1.24) / 2)]
+        for c in self.cats:
+            if c is me or c is ignoring or c.mother == me.id:
+                continue
+            need, stop = ROOM * (me.size + c.size) / 2, self._stop(c)
+            if stop and stop[1] <= way:
+                others.append((stop[0][0], stop[0][1], need))
+            # A bed on the floor stays its owner's.
+            if c.bed and c.place != c.bed and not SPOTS[c.bed].stops:
+                others.append((*SPOTS[c.bed].stand, need))
+
+        def space(x, y): return min(9.0, min(math.hypot(x - a, (y - b) * 2) / need for a, b, need in others))
+        best, most = target, space(*target)
+        if most >= 1:
+            return target
+        side = -1.0 if me.x < target[0] else 1.0
+        unit = ROOM * me.size * 0.55
+        for ring in range(1, 10):
+            for dx, dy in ((1, 0), (-1, 0), (0.8, 0.3), (0.8, -0.3), (-0.8, 0.3), (-0.8, -0.3)):
+                x, y = target[0] + side * dx * unit * ring, clamp(target[1] + dy * unit * min(ring, 3), 150.0, 184.0)
+                if not 20 <= x <= 300:
+                    continue
+                free = space(x, y)
+                if free >= 1:
+                    return (x, y)
+                if free > most:
+                    best, most = (x, y), free
+        return best
+
+    def _step_aside(self, c, target):
+        """Somebody is where this step would end: end it beside them."""
+        # Only passing, or two who mean to meet.
+        if self._pause(c.script, 1) <= 0.8 or c.script[1][0] == "meet":
+            return target
+        free = self._free_spot(c, target, math.hypot(target[0] - c.x, target[1] - c.y))
+        if free == target:
+            return target
+        dx, dy = free[0] - target[0], free[1] - target[1]
+        for k, step in enumerate(c.script):
+            name = step[0]
+            if k == 0 and name in ("go", "ride"):
+                c.script[0] = ("go", free, step[2]) if name == "go" else ("ride", step[1], free)
+            elif name == "hop" and step[1][1] is None:
+                (x, y), _ = step[1]
+                c.script[k] = ("hop", (free if k == 0 else (clamp(x + dx, 20.0, 300.0), clamp(y + dy, 150.0, 185.0)), None), step[2])
+            elif name == "act" and step[1] in ("eat", "reach"):
+                # Not at the bowl or the window after all.
+                c.script[k] = ("act", "sit", step[2], None)
+            elif name in ("go", "hop", "vanish"):
+                break
+        return free
+
+    def _make_room(self):
+        """Whoever is inside somebody else all the same gets up and moves over."""
+        def rank(c):
+            if not c.script:
+                return 1 if c.is_kitten else 4
+            if c.script[0][0] in ("act", "spin"):
+                return 3 if c.asleep else 1 if c.is_kitten else 2
+            return 4
+        here = []
+        for c in self.cats:
+            stop = None if c.arriving else self._stop(c)
+            here.append(stop[0] if stop and stop[1] == 0 else None)
+        for i, c in enumerate(self.cats):
+            at, mine = here[i], rank(c)
+            if at is None or mine == 4:
+                continue
+
+            def inside(x, y, size): return math.hypot(at[0] - x, (at[1] - y) * 2) < ROOM * 0.7 * (c.size + size) / 2
+            if not (inside(*BOX_AT, 1.24) or any(j != i and here[j] and (mine, i) < (rank(o), j) and inside(*here[j], o.size) for j, o in enumerate(self.cats))):
+                continue
+            free = self._free_spot(c, at, 0.0)
+            if math.hypot(free[0] - at[0], free[1] - at[1]) <= 4:
+                continue
+            if not c.script:
+                c.seat = free
+            else:
+                c.script.insert(0, ("go", free, 40.0 if c.is_kitten else STROLL))
+                c.elapsed = 0.0
 
     # Scripts
 
@@ -432,10 +574,7 @@ class CatHouse:
 
     def _open(self, cat, x0, x1, y0, y1):
         """A free stretch of floor: the roomiest of a few tries."""
-        others = []
-        for c in self.cats:
-            if c is not cat and not c.is_kitten and c.layer is None:
-                others.append(next((s[1] for s in c.script if s[0] == "go"), (c.x, c.y)))
+        others = [stop[0] for stop in (self._stop(c) for c in self.cats if c is not cat and not c.is_kitten) if stop]
         best, room = (float(x0), float(y0)), -1.0
         for _ in range(6):
             x, y = self.random(x0, x1), self.random(y0, y1)
@@ -461,20 +600,26 @@ class CatHouse:
             if n == 5: return down + [("go", (46.0, 176.6), STROLL), act("knead", r(4, 7), True)]
             return down + self._drink()
         partner = self._partner(cat)
-        if partner:
-            return self._play_together(cat, partner)
+        play = self._play_together(cat, partner) if partner else None
+        if play:
+            return play
+
+        def floor(): return down + [("go", self._open(cat, 80, 230, 160, 178), STROLL), act("loaf", r(3, 6))]
+        def up(place, then): return floor() if self._is_taken(place, cat.id) else down + self.way_to(place) + then
         n = self.dice(15.99)
         if n == 0: return down + [("go", (46.0, 176.6), TROT), act("knead", r(3, 6), True), act("stretch", 1.8)]
         if n == 1: return down + [("go", (138.0, 151.0), STROLL), act("reach", r(2, 3.6), True), act("sit", 0.8)]
         if n in (2, 3):
             # Up the tower for the pompom.
-            return down + self.way_to("shelf") + [act("bat", r(3, 5.5), False), act("sit", 1.4, False)]
-        if n == 4: return down + self.way_to("sill") + [act("sit", r(4, 7)), act("yawn", 2.2)]
+            return up("shelf", [act("bat", r(3, 5.5), False), act("sit", 1.4, False)])
+        if n == 4: return up("sill", [act("sit", r(4, 7)), act("yawn", 2.2)])
         if n in (5, 6):
             # Zoomies, end to end and back.
             lane, first = r(158, 164), 296.0 if cat.x < 160 else 24.0
             return down + [act("crouch", 0.8, first > 160), ("go", (first, lane), DASH), ("go", (320 - first, lane + 3), DASH),
                            ("go", self._open(cat, 80, 230, 160, 178), DASH), act("sploot", r(2.4, 4))]
+        # One ball, one player.
+        if n in (7, 8) and any(s[0] == "yarn" for c in self.cats for s in c.script): return floor()
         if n in (7, 8): return down + [("yarn", self.rng.randint(2, 4), "near"), act("shake", 0.5)]
         if n == 9:
             m = self.mouse.x
@@ -483,11 +628,11 @@ class CatHouse:
             return down + [("go", (start, 183.0), TROT), act("crouch", 1.1, right),
                            ("hop", ((m - (13 if right else -13), 184.0), None), 11.0), act("bat", 1.8, right)]
         if n == 10: return down + [("go", (294.0, 160.0), STROLL), act("reach", r(2, 3.4), True)]
-        if n == 11: return down + self.way_to("box") + [act("sit", r(4, 8))]
+        if n == 11: return up("box", [act("sit", r(4, 8))])
         if n == 12: return down + [("spin", r(1.6, 2.8)), act("sit", 0.7), act("shake", 0.5)]
         if n == 13: return down + [("go", self._open(cat, 80, 235, 160, 180), STROLL), act("belly", r(2.6, 4.4)), act("groom", 2.0)]
         if n == 14: return down + self._drink()
-        return down + self.way_to("sofa") + [act("knead", 2.6), act("loaf", 3.6)]
+        return up("sofa", [act("knead", 2.6), act("loaf", 3.6)])
 
     def _partner(self, cat):
         if self.random(0, 1) >= 0.3:
@@ -503,6 +648,9 @@ class CatHouse:
         def act(name, seconds, right=None): return ("act", name, seconds, right)
         middle, y = r(100, 215), r(162, 178)
         left, right = (i, j) if i.x <= j.x else (j, i)
+        a, b = (middle - 17, y), (middle + 17, y)
+        if self._free_spot(left, a, 999.0, right) != a or self._free_spot(right, b, 999.0, left) != b:
+            return None
         away = 26.0 if middle > 160 else 294.0
         if r(0, 1) < 0.5:
             # A play fight, then the roles change.
@@ -510,7 +658,7 @@ class CatHouse:
             b = [act("bat", 1.2, False), act("crouch", 0.8, False), act("tumble", 2.2, False), act("belly", 2.0, False), act("sit", 1.2, False)]
         else:
             # Tag: one runs, the other follows, then the other way round.
-            a = [act("bat", 0.9, True), act("sit", 0.35), ("go", (away, y - 3), DASH), ("go", (320 - away, y - 6), DASH), act("crouch", 0.8), act("sploot", 2.4)]
+            a = [act("bat", 0.9, True), act("sit", 0.35), ("go", (away + (-34 if away > 160 else 34), y - 3), DASH), ("go", (320 - away, y - 6), DASH), act("crouch", 0.8), act("sploot", 2.4)]
             b = [act("crouch", 0.9, False), ("go", (away, y), DASH), ("go", (320 - away + (30 if away > 160 else -30), y), DASH), act("bat", 1.2), act("sit", 1.6)]
         right.script = self.way_down(right.place) + [("go", (middle + 17, y), TROT), ("meet", left.id)] + b
         left.script = self.way_down(left.place) + [("go", (middle - 17, y), TROT), ("meet", right.id)] + a
@@ -522,7 +670,8 @@ class CatHouse:
         def act(name, seconds, right=None): return ("act", name, seconds, right)
         back = -1.0 if mother.right else 1.0
         def at(dx, dy): return (clamp(mother.x + dx, 14.0, 306.0), clamp(mother.y + dy, 150.0, 185.0))
-        climbable = mother.act in ("loaf", "sploot", "sleep") and not any(c.riding and c.mother == mother.id for c in self.cats)
+        # One at a time on her back.
+        climbable = mother.act in ("loaf", "sploot", "sleep") and not any(c.mother == mother.id and (c.riding or ("mount",) in c.script) for c in self.cats)
         if climbable and r(0, 1) < 0.35:
             return [("go", at(back * 25, 1), 46.0), act("crouch", 0.7, back < 0), ("mount",), act("knead", 1.6), act("loaf", r(3, 6)), ("dismount",)]
         n = self.dice(9.99)
@@ -608,6 +757,8 @@ class CatHouse:
         self._match_pairs()
         for c in self.cats:
             self._bring_down(c)
+        if int(self.time * 4) != int((self.time - dt) * 4):
+            self._make_room()
         # Mothers first, so kittens follow where she is now.
         for c in self.cats:
             if not c.is_kitten:
@@ -690,16 +841,34 @@ class CatHouse:
             c.speed = 0.0
             return True
         push = top * 2.6
-        c.speed = min(top, c.speed + push * dt, math.sqrt(2 * push * distance) + 3)
+        # Side by side on the same way: the one behind lets the other go
+        # ahead. Slower, but in the same gait.
+        gallop, limit = 52 if c.is_kitten else 64, top
+        if self._is_behind(c, dx, dy):
+            limit = max(min(top, max(gallop * 1.25, top * 0.6)) if top > gallop else top * 0.45, c.speed - push * dt)
+        c.speed = min(limit, c.speed + push * dt, math.sqrt(2 * push * distance) + 3)
         move = min(distance, c.speed * dt)
         c.x += dx / distance * move
         c.y += dy / distance * move
         if abs(dx) > 1.5:
             c.right = dx > 0
-        runs = c.speed > (52 if c.is_kitten else 64)
+        runs = c.speed > (gallop * 0.85 if c.act == "run" else gallop)
         self._set(c, "run" if runs else "walk")
         c.u += move / ((catpose.RUN_STRIDE if runs else catpose.WALK_STRIDE) * c.size)
         return distance <= move + 0.01
+
+    def _is_behind(self, c, dx, dy):
+        first = True  # nobody listed before this cat yet
+        for o in self.cats:
+            if o is c:
+                first = False
+                continue
+            if o.speed <= 2 or o.layer is not None or o.mother == c.id or o.id == c.mother or o.right != (dx > 0):
+                continue
+            ahead = (o.x - c.x) * dx + (o.y - c.y) * dy
+            if (ahead > 0 or (ahead == 0 and first)) and math.hypot(o.x - c.x, (o.y - c.y) * 2) < ROOM * 0.8 * (c.size + o.size) / 2:
+                return True
+        return False
 
     def _step(self, c, dt):
         if not c.script:
@@ -711,12 +880,18 @@ class CatHouse:
         c.elapsed += dt
         t, name = c.elapsed, step[0]
         if name == "go":
-            c.layer = None
-            if self._travel(c, step[1], step[2], dt):
+            c.layer, target = None, step[1]
+            if t <= dt or math.hypot(target[0] - c.x, target[1] - c.y) < 40:
+                target = self._step_aside(c, target)
+            if self._travel(c, target, step[2], dt):
                 self._next(c)
         elif name == "hop":
             (b, layer), height = step[1], step[2]
             if t <= dt:
+                if layer is None:
+                    b = self._step_aside(c, b)
+                elif self._skip_stop(c, step[1]):
+                    return
                 c.origin, c.origin_layer, c.speed = (c.x, c.y), c.layer, 0.0
             a = c.origin
             dx, dy = b[0] - a[0], b[1] - a[1]
@@ -763,13 +938,33 @@ class CatHouse:
         elif name == "yarn":
             self._play(c, step[1], step[2], dt)
         elif name == "ride":
-            self._ride(c, step[1], step[2], dt)
+            target = step[2]
+            if t <= dt:
+                target = self._step_aside(c, target)
+                # These two come from above.
+                if step[1] in ("balloon", "gift"):
+                    c.x += target[0] - step[2][0]
+            self._ride(c, step[1], target, dt)
         elif name == "vanish":
             c.scale -= dt * 4
             if c.x < -20:
                 c.scale = 0.0
         else:  # mount, dismount
             self._next(c)
+
+    def _skip_stop(self, c, stop):
+        """Somebody sleeps halfway up the tower: over them in one jump."""
+        (x, _), layer = stop
+        if not any(o is not c and o.layer == layer and abs(o.x - x) < 14 and not o.airborne and self._pause(o.script, 0) - o.elapsed > 0.8 for o in self.cats):
+            return False
+        for k in range(1, len(c.script)):
+            if c.script[k][0] == "hop":
+                del c.script[:k]
+                c.elapsed = 0.0
+                return True
+            if c.script[k][:2] != ("act", "crouch"):
+                return False
+        return False
 
     def _bring_down(self, c):
         """Called away in the middle of a climb, a cat would stand on the
@@ -794,8 +989,9 @@ class CatHouse:
         if now == "near":
             rolling = abs(y.v) > 45
             if not rolling and gap < arm + 24 and abs(c.y - floor) < 1.5:
-                c.speed = 0.0
-                return change(rounds, "wiggle")
+                c.speed, here = 0.0, (c.x, c.y)
+                # It came to rest at somebody's feet: enough played.
+                return change(rounds, "wiggle") if self._free_spot(c, here, 0.0) == here else self._next(c)
             # Close enough already: only onto the same line of the floor.
             x = c.x if not rolling and gap < arm + 24 else clamp(y.x - way * (arm + 16), 20.0, 300.0)
             self._travel(c, (x, floor), 92.0 if rolling or gap > 80 else 40.0, dt)
@@ -938,6 +1134,7 @@ class CatHouse:
         if not c.leaving and c.scale < 1:
             c.scale = min(1.0, c.scale + dt * 3)
         moving = mother.speed > 2 or mother.layer is not None
+        seat, c.seat = c.seat, None
         c.still = 0.0 if moving else c.still + dt
 
         # On her back, or on the way up or down.
@@ -981,6 +1178,9 @@ class CatHouse:
         # Single file behind her, like ducklings.
         c.script, c.elapsed = [], 0.0
         target = self._behind(mother, (c.order + 1) * 17.0 + 6)
+        if mother.speed <= 2:
+            # Chosen once and kept: no shuffling about.
+            target = c.seat = seat or self._free_spot(c, target, math.hypot(target[0] - c.x, target[1] - c.y))
         gap = math.hypot(target[0] - c.x, target[1] - c.y)
         if gap > (2 if c.speed > 0 else 8):
             self._travel(c, target, clamp(gap * 2.6, 16.0, 92.0), dt)

@@ -1154,7 +1154,8 @@ final class CatHouseTests: XCTestCase {
     func testCatsDoNotDither() {
         for seed in 1...4 as ClosedRange<UInt64> {
             var house = CatHouse(seed: seed), changes: [String: [Int]] = [:], last: [String: CatAct] = [:], dithered: [String: Int] = [:]
-            house.settle([session("a", kittens: 3), session("b"), session("c", .codex), session("d", .codex), session("e", .codex, .waiting)], kinds: kinds)
+            // A mother asleep on the sofa too, her kittens waiting below.
+            house.settle([session("a", kittens: 3), session("b"), session("c", .codex), session("d", .codex), session("e", .codex, .waiting)] + [session("m", .codex, .resting, kittens: 5)], kinds: kinds)
             for tick in 0..<6_000 {
                 house.advance(by: 0.05)
                 for cat in house.cats {
@@ -1235,6 +1236,36 @@ final class CatHouseTests: XCTestCase {
         XCTAssertTrue(on(900, 2395), "the menu bar of another display"); XCTAssertFalse(on(900, 1800)); XCTAssertFalse(on(9000, 1300))
         // A menu bar that hides itself: the window waits above the screen.
         XCTAssertTrue(on(1500, 1300, item.offsetBy(dx: 0, dy: 39))); XCTAssertFalse(on(1500, 700, item.offsetBy(dx: 0, dy: 39)))
+    }
+
+    /// A full house for a few minutes: nobody sits inside anybody else.
+    func testNobodySettlesInsideAnother() {
+        for seed in 1...3 as ClosedRange<UInt64> {
+            var house = CatHouse(seed: seed)
+            var list = (0..<6).map { session("w\($0)", $0 % 2 == 0 ? .claude : .codex, .working) } + (0..<5).map { session("r\($0)", $0 % 2 == 0 ? .claude : .codex, .resting) }
+            list.append(session("q", .claude, .waiting))
+            house.settle(list, kinds: kinds)
+            var together: [String: Double] = [:], worst = (0.0, "")
+            for tick in 0..<4_800 {
+                if tick % 400 == 399 {
+                    let n = tick / 400 % 11
+                    list[n].state = list[n].state == .resting ? .working : .resting
+                    house.update(list, kinds: kinds)
+                }
+                house.advance(by: 0.05)
+                let still = house.cats.filter { !$0.isAirborne && !$0.isArriving && $0.speed == 0 && $0.scale == 1 }
+                var now = Set<String>()
+                for (n, a) in still.enumerated() {
+                    for b in still.dropFirst(n + 1) where hypot(a.x - b.x, (a.y - b.y) * 2) < 13 {
+                        let pair = a.id + "+" + b.id; now.insert(pair)
+                        together[pair, default: 0] += 0.05
+                        if together[pair]! > worst.0 { worst = (together[pair]!, "\(pair) \(a.act) \(b.act) at \(Int(a.x)),\(Int(a.y)) after \(tick / 20) s") }
+                    }
+                }
+                together = together.filter { now.contains($0.key) }
+            }
+            XCTAssertLessThan(worst.0, 1.5, "seed \(seed): \(worst.1)")
+        }
     }
 
     func testLeavingOrWakingDuringAnEntranceDoesNotStrandTheCat() throws {
