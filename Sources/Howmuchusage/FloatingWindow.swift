@@ -31,7 +31,12 @@ final class FloatingWindow: NSObject {
     private var observers: [NSObjectProtocol] = []
 
     /// Put away with a click on the menu bar icon, until the next click.
-    private(set) var isAway = false
+    private(set) var isAway: Bool {
+        get { settings.floatAway }
+        set { if settings.floatAway != newValue { settings.floatAway = newValue } }
+    }
+    /// Being moved, pointed at or set up right now.
+    var isInUse: Bool { panel.isVisible && (dragging || hovering || state.showSettings) }
     /// Whether a point on the screen is the place to drop the window back.
     var isMenuBarSpot: (NSPoint) -> Bool = { _ in false }
     var makeMenu: () -> NSMenu? = { nil }
@@ -68,6 +73,7 @@ final class FloatingWindow: NSObject {
         fold.onPress = { [weak self] event in
             self?.drag(event) { self?.settings.floatFolded = false }
         }
+        fold.onOpen = { [weak self] in self?.settings.floatFolded = false }
         fold.onMenu = { [weak self] in self?.makeMenu() }
         state.onSize = { [weak self] size in self?.contentChanged(to: size) }
         state.onDrag = { [weak self] event in self?.drag(event) }
@@ -89,7 +95,10 @@ final class FloatingWindow: NSObject {
     func apply() {
         guard settings.floating, !isAway else {
             if panel.isVisible { panel.orderOut(nil) }
-            state.isOut = false
+            state.isOut = false; state.showSettings = false; state.adjusting = false
+            hovering = false
+            // Whenever it comes out again, it is there to be seen.
+            if !settings.floating { isAway = false }
             return
         }
         state.isOut = !settings.floatFolded
@@ -271,6 +280,17 @@ enum WindowDrag {
         return NSPoint(x: point.x, y: main.frame.maxY - point.y)
     }
 
+    /// Waits for the press to become a drag; false when it was just a click.
+    static func moves(_ event: NSEvent, by threshold: CGFloat = 4) -> Bool {
+        let from = location(of: event)
+        while let next = NSApp.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: .distantFuture, inMode: .eventTracking, dequeue: true) {
+            if next.type == .leftMouseUp { return false }
+            let at = location(of: next)
+            if hypot(at.x - from.x, at.y - from.y) > threshold { return true }
+        }
+        return false
+    }
+
     static func follow(_ event: NSEvent, threshold: CGFloat, begin: () -> NSWindow, move: (NSPoint) -> Void, end: (_ moved: Bool) -> Void) {
         let from = location(of: event)
         var window: NSWindow?, grip = NSPoint.zero
@@ -349,6 +369,7 @@ private final class FoldedBar: NSView {
     static let height: CGFloat = 32
     var onPress: (NSEvent) -> Void = { _ in }
     var onMenu: () -> NSMenu? = { nil }
+    var onOpen: () -> Void = {}
     private let arrow = NSImageView()
 
     override init(frame: NSRect) {
@@ -381,7 +402,7 @@ private final class FoldedBar: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) { onPress(event) }
     override func menu(for event: NSEvent) -> NSMenu? { onMenu() }
-    override func accessibilityPerformPress() -> Bool { false }
+    override func accessibilityPerformPress() -> Bool { onOpen(); return true }
 }
 
 /// The two ways the menu bar draws its figures, on one view for the window.

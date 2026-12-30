@@ -40,6 +40,9 @@ extension CatHouse {
         }
     }
 
+    /// Lets go of the kept pictures; they are drawn again when needed.
+    public static func forgetPictures() { HousePicture.forget() }
+
     /// Everybody sleeps and nothing rolls: half the frames will do.
     public var isQuiet: Bool {
         laser == nil && props.isEmpty && abs(yarn.v) < 0.5 && abs(pom.v) < 0.5 && mouse.lift == 0
@@ -326,22 +329,29 @@ enum HousePicture {
 
     private struct Key: Hashable { let look: Look, theme: HouseTheme, scale: CGFloat }
     private static let lock = NSLock()
+    /// Two shelves: when the first is full it becomes the second, and what
+    /// is still used moves up again. At most about 45 MB.
     nonisolated(unsafe) private static var pictures: [Key: CGImage] = [:]
+    nonisolated(unsafe) private static var older: [Key: CGImage] = [:]
+    private static let shelf = 420
 
-    static func forget() { lock.lock(); pictures.removeAll(); lock.unlock() }
+    static func forget() { lock.lock(); pictures.removeAll(); older.removeAll(); lock.unlock() }
 
     static func of(_ look: Look, theme: HouseTheme, frame: CGRect, scale: CGFloat, draw: (CGContext) -> Void) -> CGImage? {
         let key = Key(look: look, theme: theme, scale: scale)
         lock.lock(); defer { lock.unlock() }
+        func keep(_ image: CGImage) {
+            if pictures.count >= shelf { older = pictures; pictures.removeAll(keepingCapacity: true) }
+            pictures[key] = image
+        }
         if let image = pictures[key] { return image }
+        if let image = older[key] { keep(image); return image }
         guard let c = HouseBitmap.make(width: Int((frame.width * scale).rounded(.up)), height: Int((frame.height * scale).rounded(.up))) else { return nil }
         c.scaleBy(x: CGFloat(c.width) / frame.width, y: CGFloat(c.height) / frame.height)
         c.translateBy(x: 0, y: frame.height); c.scaleBy(x: 1, y: -1); c.translateBy(x: -frame.minX, y: -frame.minY)
         draw(c)
         guard let image = c.makeImage() else { return nil }
-        // Mostly 90 by 70 pixels: about 40 MB at the very most.
-        if pictures.count >= 1600 { pictures.removeAll() }
-        pictures[key] = image
+        keep(image)
         return image
     }
 }

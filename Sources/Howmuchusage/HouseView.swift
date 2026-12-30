@@ -96,7 +96,12 @@ final class HouseCanvas: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         Self.all.add(self)
-        if window != nil { DispatchQueue.main.async { [weak self] in self?.onShow() } }
+        if window != nil {
+            DispatchQueue.main.async { [weak self] in self?.onShow() }
+        } else {
+            // The last house has closed: its pictures are of no use now.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { if !Self.isAnyVisible { CatHouse.forgetPictures() } }
+        }
         matchScreen()
         if window != nil, !kinds.isEmpty { house.settle(sessions, kinds: kinds, greeting: !still) }
         runOrRest()
@@ -277,12 +282,7 @@ final class HouseCanvas: NSView {
         let at = place(event)
         guard let onDrag else { return tap(at) }
         // Moved: the window goes along. Let go in place: a click.
-        let from = WindowDrag.location(of: event)
-        while let next = NSApp.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: .distantFuture, inMode: .eventTracking, dequeue: true) {
-            if next.type == .leftMouseUp { return tap(at) }
-            let now = WindowDrag.location(of: next)
-            if hypot(now.x - from.x, now.y - from.y) > 5 { return onDrag(event) }
-        }
+        WindowDrag.moves(event, by: 5) ? onDrag(event) : tap(at)
     }
 
     private func tap(_ point: CGPoint) {

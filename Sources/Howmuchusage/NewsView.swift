@@ -21,7 +21,7 @@ struct NewsView: View {
                     .accessibilityLabel(UIText.t("닫기", "Close"))
             }
             HouseView(sessions: store.houseSessions, kinds: settings.houseKinds,
-                      look: settings.menuBarStyle.runnerLook ?? .silhouette, still: settings.reduceMotion)
+                      look: settings.menuBarStyle.runnerLook ?? .silhouette, still: settings.reduceMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
                 .padding(.horizontal, -16)
             Text(UIText.t("일하는 세션은 놀고, 쉬는 세션은 자요. 서브에이전트는 아깽이가 되어 따라다녀요. 메뉴바를 누르면 볼 수 있고, 제목을 끌어내면 항상 위에 뜨는 창이 돼요.",
                           "Working sessions play, resting ones sleep, and subagents follow along as kittens. Click the menu bar item to visit, or drag the title out for a window that stays on top."))

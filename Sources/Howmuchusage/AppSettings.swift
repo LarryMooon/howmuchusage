@@ -98,6 +98,7 @@ final class AppSettings: ObservableObject {
         static let floatFolded = "floatFolded"
         static let floatHouse = "floatHouse"
         static let floatRows = "floatRows"
+        static let floatAway = "floatAway"
         static let floatOpacity = "floatOpacity"
         static let floatPlace = "floatPlace"
         static let reduceMotion = "reduceMotion"
@@ -179,6 +180,12 @@ final class AppSettings: ObservableObject {
 
     @Published var floatOpacity: Double {
         didSet { defaults.set(floatOpacity, forKey: Key.floatOpacity) }
+    }
+
+    /// Put away with a click on the menu bar icon; kept over a relaunch.
+    var floatAway: Bool {
+        get { defaults.bool(forKey: Key.floatAway) }
+        set { defaults.set(newValue, forKey: Key.floatAway) }
     }
 
     /// Which corner of it stays put (right, bottom) and where that is.

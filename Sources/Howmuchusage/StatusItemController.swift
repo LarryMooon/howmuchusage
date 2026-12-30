@@ -71,7 +71,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         hosting.sizingOptions = [.preferredContentSize]
         popover.contentViewController = hosting
         floating.isMenuBarSpot = { point in
-            NSScreen.screens.contains { $0.frame.contains(NSPoint(x: point.x, y: min(point.y, $0.frame.maxY - 1))) && point.y > $0.visibleFrame.maxY - 2 }
+            FloatingPlace.isMenuBar(point, screens: NSScreen.screens.map { ($0.frame, $0.visibleFrame) })
         }
         floating.makeMenu = { [weak self] in self?.floatingMenu() }
         palView.onAppearance = { [weak self] in self?.showIcon() }
@@ -372,6 +372,9 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     /// True while the popover or its fallback window is on screen.
     var isShowingUsage: Bool { popover.isShown || fallbackPanel?.isVisible == true }
 
+    /// Not the moment for an update to relaunch the app.
+    var isInUse: Bool { isShowingUsage || newsPopover.isShown || floating.isInUse }
+
     func showPopoverSoon() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.showPopover() }
     }
@@ -394,6 +397,9 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         floating.apply()
         if wasFloating != isFloating {
             wasFloating = isFloating
+            // Switched on in the popover's settings: one of the two is enough.
+            if isFloating, popover.isShown { popover.close() }
+            if isFloating { fallbackPanel?.orderOut(nil) }
             // Another window is the one to be seen now.
             DispatchQueue.main.async { [weak self] in self?.checkSeen() }
         }

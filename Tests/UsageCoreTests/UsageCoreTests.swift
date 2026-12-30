@@ -1149,6 +1149,31 @@ final class CatHouseTests: XCTestCase {
         }
     }
 
+    func testAKittenMissedByOneLookComesBack() throws {
+        for wait in [2, 20, 40, 60, 75, 90] {
+            var house = CatHouse(seed: 5)
+            house.settle([session("a", kittens: 2)], kinds: kinds)
+            house.update([session("a", kittens: 1)], kinds: kinds)
+            for _ in 0..<wait { house.advance(by: 0.05) }
+            house.update([session("a", kittens: 2)], kinds: kinds)
+            for _ in 0..<300 { house.advance(by: 0.05) }
+            let kittens = house.cats.filter(\.isKitten)
+            XCTAssertEqual(kittens.count, 2, "gone for \(wait) ticks")
+            XCTAssertTrue(kittens.allSatisfy { !$0.leaving && $0.scale == 1 })
+        }
+    }
+
+    func testTheMenuBarIsOnlyWhereTheScreenHasOne() {
+        let laptop = (frame: CGRect(x: 0, y: 0, width: 1500, height: 1000), visible: CGRect(x: 0, y: 0, width: 1500, height: 970))
+        let above = (frame: CGRect(x: -200, y: 1000, width: 1900, height: 1080), visible: CGRect(x: -200, y: 1000, width: 1900, height: 1050))
+        XCTAssertTrue(FloatingPlace.isMenuBar(CGPoint(x: 700, y: 985), screens: [laptop, above]))
+        XCTAssertTrue(FloatingPlace.isMenuBar(CGPoint(x: 700, y: 1000), screens: [laptop]))
+        XCTAssertFalse(FloatingPlace.isMenuBar(CGPoint(x: 700, y: 900), screens: [laptop, above]))
+        XCTAssertFalse(FloatingPlace.isMenuBar(CGPoint(x: 700, y: 1400), screens: [laptop, above]), "the middle of the display above")
+        XCTAssertTrue(FloatingPlace.isMenuBar(CGPoint(x: 700, y: 2070), screens: [laptop, above]))
+        XCTAssertFalse(FloatingPlace.isMenuBar(CGPoint(x: 5000, y: 985), screens: [laptop, above]))
+    }
+
     func testLeavingOrWakingDuringAnEntranceDoesNotStrandTheCat() throws {
         for ride in CatHouse.Ride.allCases {
             var house = CatHouse(seed: 9)

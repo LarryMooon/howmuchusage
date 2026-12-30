@@ -39,7 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.updates = updates
         let controller = StatusItemController(store: store, updates: updates)
         statusController = controller
-        updates.canInstallNow = { [weak controller] in !(controller?.isShowingUsage ?? false) }
+        updates.canInstallNow = { [weak controller] in !(controller?.isInUse ?? false) }
         store.start()
         updates.start()
 

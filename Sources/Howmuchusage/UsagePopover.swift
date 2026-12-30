@@ -25,7 +25,8 @@ struct UsagePopover: View {
                     .padding(.horizontal, 18)
                     .padding(.vertical, 14)
             } else {
-                UsageScreen(store: store, settings: settings, updates: updates, width: Self.width, showHouse: settings.showHouse, onDrag: { takeOut?($0) }) {
+                UsageScreen(store: store, settings: settings, updates: updates, width: Self.width, showHouse: settings.showHouse,
+                            onDrag: { if WindowDrag.moves($0) { takeOut?($0) } }) {
                     HeaderButton("arrow.clockwise", UIText.t("지금 다시 확인 (⌘R). 방금 확인한 서비스는 최소 간격을 기다려요.", "Check now (⌘R). Services checked moments ago wait out their minimum interval."),
                                  busy: store.isAnyRefreshing) { store.refreshNow() }
                         .keyboardShortcut("r", modifiers: .command)
@@ -275,15 +276,16 @@ struct ServiceLimits: View {
 
         VStack(alignment: .leading, spacing: 7) {
             if !lines.isEmpty {
-                VStack(spacing: 7) {
-                    ForEach(lines.indices, id: \.self) { LimitLine(provider: provider, line: lines[$0], now: store.now, doubledUntil: doubled) }
-                    ForEach(modelWindows, id: \.self) { window in
-                        LimitLine(provider: provider, line: UsageDisplay.line(for: window, freshness: freshness, now: store.now), now: store.now, model: window.modelName)
+                Button { Disclosure<EmptyView>.toggle($expanded) } label: {
+                    VStack(spacing: 7) {
+                        ForEach(lines.indices, id: \.self) { LimitLine(provider: provider, line: lines[$0], now: store.now, doubledUntil: doubled) }
+                        ForEach(modelWindows, id: \.self) { window in
+                            LimitLine(provider: provider, line: UsageDisplay.line(for: window, freshness: freshness, now: store.now), now: store.now, model: window.modelName)
+                        }
                     }
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
-                .onTapGesture { Disclosure<EmptyView>.toggle($expanded) }
-                .accessibilityAddTraits(.isButton)
+                .buttonStyle(.plain)
                 .help(unlimitedNote(all) ?? UIText.t("눌러서 자세히 보기", "Click for details"))
             } else if state.snapshot == nil, !state.needsSetup {
                 Text(UIText.t("\(provider.displayName): 값을 기다리는 중이에요.", "\(provider.displayName): waiting for a value."))
@@ -508,6 +510,7 @@ struct SourceLine: View {
     private var sourceText: String {
         var parts = [UIText.t("출처: \(snapshot.source.displayName)", "Source: \(snapshot.source.displayName)"), UIText.age(since: snapshot.observedAt, now: now)]
         if !snapshot.source.isActiveAccountQuery { parts.append(UIText.t("이 Mac만", "this Mac only")) }
+        if let plan = snapshot.planName, !plan.isEmpty { parts.append(plan) }
         if let account = snapshot.accountLabel { parts.append(account) }
         return parts.joined(separator: " · ")
     }
@@ -676,7 +679,7 @@ struct SettingsScreen: View {
                     ))
                     .help(UIText.t("끄면 자리가 모자랄 때만 자동으로 작아져요.", "When off, it shrinks only when the menu bar runs out of room."))
                 }
-                SwitchRow("house", UIText.t("고양이 집", "Cat house"), isOn: $settings.showHouse)
+                SwitchRow("house", UIText.t("고양이 집", "Cat house"), isOn: settings.floating ? $settings.floatHouse : $settings.showHouse)
                     .help(HouseWords.hint)
                 SwitchRow("macwindow", UIText.t("창으로 띄우기", "Floating window"), isOn: $settings.floating)
                     .help(UIText.t("메뉴바에는 아이콘만 남고, 사용량은 항상 위에 뜨는 창에 보여요.", "The usage moves to a window that stays on top; the menu bar keeps an icon."))
@@ -726,7 +729,7 @@ struct SettingsScreen: View {
                 .labelsHidden()
                 .fixedSize()
             }
-            if settings.menuBarStyle.hasCharacters || settings.showHouse {
+            if settings.menuBarStyle.hasCharacters || settings.showHouse || settings.floating {
                 Toggle(isOn: $settings.reduceMotion) {
                     Text(UIText.t("움직임 줄이기", "Reduce motion")).font(.system(size: 12)).frame(maxWidth: .infinity, alignment: .leading)
                 }

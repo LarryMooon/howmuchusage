@@ -304,7 +304,12 @@ public struct CatHouse {
         guard let mother = cats.first(where: { $0.id == session.id }) else { return }
         for child in children {
             let id = session.id + "/" + child.id
-            if let i = cats.firstIndex(where: { $0.id == id }) { cats[i].detail = child.title; cats[i].kind = kind; continue }
+            if let i = cats.firstIndex(where: { $0.id == id }) {
+                cats[i].detail = child.title; cats[i].kind = kind
+                // Missed by one look at the files, and here again.
+                if cats[i].leaving { cats[i].leaving = false; cats[i].free = false; cats[i].script = []; cats[i].elapsed = 0; if (cats[i].layer ?? 0) == 150.5 { cats[i].layer = nil; cats[i].y = 156 } }
+                continue
+            }
             let coat = Self.hash(child.id) % 3 == 0 ? CatCoat.allCases[Self.hash(child.id) / 3 % CatCoat.allCases.count] : mother.coat
             var kitten = Cat(id: id, provider: session.provider, mother: session.id, name: session.name, detail: child.title, state: .working, kind: kind,
                              coat: coat, size: 0.72, headScale: 1.2)
