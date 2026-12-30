@@ -33,6 +33,10 @@ class Theme:
     def fur(self): return color(0xFFF6EA) if self.dark and self.line else self.tone(0)
     @property
     def contour(self): return color(0x14151B) if self.dark and self.line else self.tone(1)
+    # The far legs' outline: a little softer by day. In a dark room tones run
+    # toward cream, a pale rim around the paws, so there it is plain black too.
+    @property
+    def far_contour(self): return self.contour if self.dark and self.line else self.tone(0.72)
 
 
 def tube(path, f, r0, r1, middle=None, count=10):
@@ -137,7 +141,7 @@ class CatArt:
         # Far legs.
         far_front = leg((shoulder[0] + 0.8, shoulder[1]), pose.front[1], False, 0.92)
         far_hind = leg((haunch[0] + 0.8, haunch[1]), pose.hind[1], True, 0.92)
-        mass([far_front, far_hind], theme.tone(0.66), theme.tone(0.72))
+        mass([far_front, far_hind], theme.tone(0.66), theme.far_contour)
         c.save()
         c.alpha(1 if line else 0.7)
         sock(pose.front[1], far_front, chest, pose.chestR)
