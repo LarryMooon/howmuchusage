@@ -3,6 +3,8 @@
 ## 2.8.3
 
 - The tooltip of the menu bar item no longer turns up next to the pointer somewhere else on the screen.
+- Raised paws, as when a cat lies on its back or hugs the ball, are round and point along the leg.
+- The Windows version is now 2.8.3 too, with these paws and the dark outline from 2.8.2. It updates itself.
 
 ## 2.8.2
 
