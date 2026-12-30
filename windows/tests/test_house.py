@@ -208,6 +208,30 @@ def test_far_paws():
     assert rim(day).name() == day.tone(0.72).name(), rim(day).name()
 
 
+def test_raised_paws():
+    # Flat on the floor, along the leg when raised, and never a sudden spin.
+    from math import degrees
+    from hmu.catart import leg, paw_turn
+    from hmu.runners import leg_curve
+    def turn(joint, foot, hind=False):
+        up, angle = paw_turn(leg_curve(joint, foot, hind)[1], foot)
+        return up, degrees(angle)
+    def paws(act, u):
+        p = catpose.Pose(catpose.at(act, u)); s, h = (p.chest[0] + 0.4, p.chest[1] + 1), (p.hip[0] + 0.2, p.hip[1] + 0.6)
+        return [turn(s, f) for f in p.front] + [turn(h, f, True) for f in p.hind]
+    for act in ("sit", "walk", "stretch", "sploot", "crouch"):
+        for i in range(20): assert all(q == (0, 0) for q in paws(act, i / 20)), (act, i, paws(act, i / 20))
+    for act in ("belly", "hug"):
+        for i in range(20): assert all(up > 0.9 and -125 < a < -65 for up, a in paws(act, i / 20)), (act, i, paws(act, i / 20))
+    assert all(up == 1 and -70 < a < -30 for up, a in paws("reach", 0.25)[:2]), paws("reach", 0.25)
+    for act in catpose.ACTS:
+        steps = [paws(act, i / 240) for i in range(241)]
+        assert all(abs(x[1] - y[1]) < 8 for p, q in zip(steps, steps[1:]) for x, y in zip(p, q)), act
+    # A paw held straight up is as wide to the left of the leg as to the right.
+    box = leg((20, 16), (20, 8), False).q.boundingRect()
+    assert abs((box.left() + box.right()) / 2 - 20) < 0.35, box
+
+
 def test_petting_and_laser():
     h = CatHouse(2); h.settle([S("a"), S("b", "codex")], KINDS); c = next(c for c in h.cats if c.layer is None)
     at = (c.x, c.y - c.lift - 9 * c.size); assert h.label(at) and not h.label((100, 5))

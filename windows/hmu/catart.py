@@ -63,11 +63,25 @@ def tube(path, f, r0, r1, middle=None, count=10):
     path.close()
 
 
+def paw_turn(curve, foot):
+    """How far a paw is raised (0...1) and its angle. On the floor and in low
+    steps it lies flat; a raised one points along its leg."""
+    up = max(0, min(1, (GROUND - foot[1] - 3) / 4))
+    a, b = curve(0.85), curve(1)
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    length = max(0.01, hypot(dx, dy))
+    # Blending directions, not angles: no sudden spin when a leg swings past the back.
+    return up, atan2(dy / length * up, 1 - up + dx / length * up)
+
+
 def leg(joint, foot, hind, k=1.0):
     path = Path()
     f, curve = leg_curve(joint, foot, hind)
     tube(path, curve, (2.1 if hind else 1.75) * k, 1.12 * k, count=8)
-    path.ellipse(f[0] - 1.25, f[1] - 1, 3, 1.95)
+    # A raised paw is rounder, or the leg would end like a finger.
+    up, angle = paw_turn(curve, foot)
+    wide = 1.95 + 1.15 * up
+    path.add(ellipse(-1.25, -1 - 0.55 * up, 3, wide), T(*f).rotateRadians(angle))
     return path
 
 

@@ -78,11 +78,19 @@ struct CatArt {
         let dx = f.x - joint.x, dy = f.y - joint.y, length = max(0.01, hypot(dx, dy)), fold = max(0.25, min(2.4, 7.6 - length)), n = p(dy / length, -dx / length)
         func at(_ t: CGFloat, _ side: CGFloat) -> CGPoint { p(joint.x + dx * t + n.x * side, joint.y + dy * t + n.y * side) }
         let b = hind ? at(0.35, fold * 0.9) : at(0.35, -fold * 0.55), c = hind ? at(0.72, -fold * 0.8) : at(0.7, -fold * 0.35)
-        tube(path, { t in
+        func curve(_ t: CGFloat) -> CGPoint {
             let m = 1 - t, x = m * m * m, y = 3 * m * m * t, z = 3 * m * t * t, w = t * t * t
             return p(x * joint.x + y * b.x + z * c.x + w * f.x, x * joint.y + y * b.y + z * c.y + w * f.y)
-        }, from: (hind ? 2.1 : 1.75) * k, to: 1.12 * k, count: 8)
-        path.addEllipse(in: CGRect(x: f.x - 1.25, y: f.y - 1, width: 3, height: 1.95))
+        }
+        tube(path, curve, from: (hind ? 2.1 : 1.75) * k, to: 1.12 * k, count: 8)
+        // On the floor and in low steps the paw lies flat; a raised one points
+        // along its leg, and is rounder, or the leg would end like a finger.
+        let up = max(0, min(1, (Runners.ground - foot.y - 3) / 4)), near = curve(0.85)
+        let ex = f.x - near.x, ey = f.y - near.y, reach = max(0.01, hypot(ex, ey))
+        // Blending directions, not angles: no sudden spin when a leg swings past the back.
+        let angle = atan2(ey / reach * up, 1 - up + ex / reach * up)
+        path.addEllipse(in: CGRect(x: -1.25, y: -1 - 0.55 * up, width: 3, height: 1.95 + 1.15 * up),
+                        transform: CGAffineTransform(translationX: f.x, y: f.y).rotated(by: angle))
         return path
     }
 
