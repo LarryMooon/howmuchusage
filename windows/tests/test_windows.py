@@ -407,6 +407,28 @@ def test_no_claude():
         x.popover.close_()
 
 
+def test_nobody_folds_it():
+    """The bars fold with a click on their button and with nothing else."""
+    rows = s.floatRows
+    s.floating = True
+    spin(0.2)
+    for change in (lambda: x.store.changed.emit(), x.render, x._screens, x._beat, lambda: s.toggle("floatHouse"), lambda: s.toggle("floatHouse"),
+                   lambda: setattr(s, "floatFolded", True), lambda: setattr(s, "floatFolded", False), x.reopen, f.panel.open_settings, f.panel.close_settings):
+        change()
+        spin(0.05)
+        assert s.floatRows == rows
+    p = f.panel
+    for h in [h for h in p.hits if h[1] is None or h[3] or h[4]]:  # titles and the like: moving over and letting go
+        qt.sendEvent(p, QMouseEvent(QEvent.MouseMove, h[0].center(), p.mapToGlobal(h[0].center()), Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+        qt.sendEvent(p, QMouseEvent(QEvent.MouseButtonRelease, h[0].center(), p.mapToGlobal(h[0].center()), Qt.LeftButton, Qt.NoButton, Qt.NoModifier))
+        assert s.floatRows == rows
+    click(p, "막대 접기" if A.text.KOREAN else "Fold the bars")
+    assert s.floatRows is False
+    s.floatRows = True
+    s.floating = False
+    spin(0.1)
+
+
 def test_broken_settings():
     folder = Path(tempfile.mkdtemp())
     for content in ("{", "[]", '{"menuBarStyle": 5, "floatPlace": "x", "floatOpacity": "a", "showHouse": null}'):
