@@ -1,5 +1,9 @@
 # Howmuchusage Release Notes
 
+## 2.8.2
+
+- In dark mode, the Line art cats no longer have a pale rim around the two paws on the far side.
+
 ## 2.8.1
 
 - A new install starts with the Line art cats and their percentages. If you already use Howmuchusage, nothing changes; the styles are in Settings.
