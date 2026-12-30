@@ -1189,6 +1189,16 @@ final class CatHouseTests: XCTestCase {
         }
     }
 
+    /// Ports read these numbers; every act and place has to be there.
+    func testThePortKitCoversEveryActAndPlace() throws {
+        let names = Set(PortKit.acts.map(\.name))
+        for act in CatAct.allCases where act != .leap { XCTAssertTrue(names.contains(act.rawValue), act.rawValue) }
+        XCTAssertEqual(names.count, PortKit.acts.count)
+        XCTAssertTrue(JSONSerialization.isValidJSONObject(CatHouse.numbers))
+        XCTAssertEqual((CatHouse.numbers["places"] as? [String: Any])?.count, CatHouse.Place.allCases.count)
+        XCTAssertEqual((CatHouse.numbers["entrances"] as? [String])?.count, CatHouse.entrances.count)
+    }
+
     func testAKittenMissedByOneLookComesBack() throws {
         for wait in [2, 20, 40, 60, 75, 90] {
             var house = CatHouse(seed: 5)

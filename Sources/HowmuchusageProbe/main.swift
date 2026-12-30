@@ -7,13 +7,14 @@ import UsageProviders
 //   howmuchusage-probe [all|codex|claude|local] [--json]
 //   howmuchusage-probe [codex|claude] --raw   (unparsed server response)
 //   howmuchusage-probe activity               (local output tokens, last minute)
+//   howmuchusage-probe port-kit [folder]      (the cat house as pictures and numbers, for ports)
 //   howmuchusage-probe pals [sheet.png]       (every pixel pal skin and state)
 
 let arguments = Array(CommandLine.arguments.dropFirst())
 let wantsJSON = arguments.contains("--json")
 let wantsRaw = arguments.contains("--raw")
 let target = arguments.first { !$0.hasPrefix("--") } ?? "all"
-let version = "2.8.0-probe"
+let version = "2.8.1-probe"
 
 if target == "activity" {
     let meter = LocalActivityMeter()
@@ -55,8 +56,20 @@ if target == "house" {
     }
 }
 
+if target == "port-kit" {
+    let folder = arguments.dropFirst().first { !$0.hasPrefix("--") } ?? "port-kit"
+    do {
+        try PortKit.write(to: URL(fileURLWithPath: folder, isDirectory: true), version: String(version.prefix { $0 != "-" }))
+        print("wrote \(folder)")
+        exit(0)
+    } catch {
+        print("could not write \(folder): \(error)")
+        exit(1)
+    }
+}
+
 guard ["all", "codex", "claude", "local"].contains(target) else {
-    print("usage: howmuchusage-probe [all|codex|claude|local|activity|pals|house|sessions] [--json|--raw]")
+    print("usage: howmuchusage-probe [all|codex|claude|local|activity|pals|house|sessions|port-kit] [--json|--raw]")
     exit(2)
 }
 

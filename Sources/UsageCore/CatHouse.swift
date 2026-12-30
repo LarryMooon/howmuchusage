@@ -162,7 +162,7 @@ public struct CatHouse {
     /// its loose end lies (it trails behind).
     var yarn: (x: CGFloat, v: CGFloat, angle: CGFloat, lift: CGFloat, end: CGFloat) = (86, 0, 0, 0, 1)
     /// The ball stays on the open floor, in front of nothing.
-    private static let yarnRoom: ClosedRange<CGFloat> = 22...234
+    static let yarnRoom: ClosedRange<CGFloat> = 22...234
     var pom: (x: CGFloat, v: CGFloat) = (0, 0)
     var mouse: (x: CGFloat, v: CGFloat, lift: CGFloat, rise: CGFloat) = (246, 0, 0, 0)
     public private(set) var laser: (point: CGPoint, left: CGFloat)?
@@ -353,7 +353,7 @@ public struct CatHouse {
 
     // MARK: - Scripts
 
-    private static let stroll: CGFloat = 24, trot: CGFloat = 40, dash: CGFloat = 128
+    static let stroll: CGFloat = 24, trot: CGFloat = 40, dash: CGFloat = 128
 
     private func jumps(_ stops: [Stop]) -> [Step] { stops.flatMap { [.act(.crouch, 0.55, nil), .hop($0, 14), .act(.crouch, 0.14, nil)] as [Step] } }
 
@@ -560,7 +560,7 @@ public struct CatHouse {
     /// not come twice in a row.
     enum Entrance: Hashable { case stroll, dash, leap, box, ride(Ride) }
     /// Nobody stands on the floor above this line.
-    private static let floorTop: CGFloat = 112
+    static let floorTop: CGFloat = 112
     static let entrances: [Entrance] = [.stroll, .dash, .leap, .box] + Ride.allCases.map { .ride($0) }
 
     /// Something a cat came with. It leaves by itself afterwards.

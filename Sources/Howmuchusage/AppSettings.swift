@@ -3,7 +3,7 @@ import UsageCore
 
 enum AppInfo {
     static var version: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.8.0-dev"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.8.1-dev"
     }
 }
 
@@ -229,6 +229,13 @@ final class AppSettings: ObservableObject {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        // Someone new starts with the line cats and their numbers. It is kept
+        // like a choice, so whoever already uses the app sees no change.
+        if !defaults.bool(forKey: Key.hasLaunchedBefore) {
+            for (key, value) in [(Key.menuBarStyle, MenuBarStyle.line.rawValue as Any), (Key.palNumbers, true)] where defaults.object(forKey: key) == nil {
+                defaults.set(value, forKey: key)
+            }
+        }
         displayMode = DisplayMode(rawValue: defaults.string(forKey: Key.displayMode) ?? "") ?? .both
         menuBarSize = MenuBarSize(rawValue: defaults.string(forKey: Key.menuBarSize) ?? "") ?? .auto
         menuBarStyle = MenuBarStyle(rawValue: defaults.string(forKey: Key.menuBarStyle) ?? "") ?? .bars
