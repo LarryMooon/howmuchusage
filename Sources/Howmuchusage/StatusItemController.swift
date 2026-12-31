@@ -261,7 +261,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate, NSViewToolTipOwne
             guard let snapshot = store.state(for: provider).snapshot, let freshness = store.freshness(for: provider) else { return nil }
             return UsageDisplay.headlineLines(for: snapshot, freshness: freshness, now: store.now).map(\.level)
         }.joined()
-        let tint: NSColor? = levels.contains(.critical) ? UsageStatusView.critical : levels.contains(.warning) ? .systemOrange : nil
+        let tint: NSColor? = levels.contains(.critical) ? UsageStatusView.critical : levels.contains(.warning) ? UsageStatusView.warning : nil
         if button.contentTintColor != tint { button.contentTintColor = tint }
         if statusItem.length != FaceIcon.width { statusItem.length = FaceIcon.width }
     }
@@ -839,7 +839,7 @@ final class UsageStatusView: NSView {
     static func color(for level: UsageLevel) -> NSColor {
         switch level {
         case .good: return .systemGreen
-        case .warning: return .systemYellow
+        case .warning: return warning
         case .critical: return critical
         case .stale: return dimmedText
         }
@@ -848,6 +848,10 @@ final class UsageStatusView: NSView {
     /// The red of the animals, so a number and its animal match.
     static let critical = NSColor(name: nil) { appearance in
         let rgb = Runners.critical(darkBar: appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+        return NSColor(srgbRed: CGFloat(rgb >> 16 & 0xFF) / 255, green: CGFloat(rgb >> 8 & 0xFF) / 255, blue: CGFloat(rgb & 0xFF) / 255, alpha: 1)
+    }
+    static let warning = NSColor(name: nil) { appearance in
+        let rgb = Runners.warning(darkBar: appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
         return NSColor(srgbRed: CGFloat(rgb >> 16 & 0xFF) / 255, green: CGFloat(rgb >> 8 & 0xFF) / 255, blue: CGFloat(rgb & 0xFF) / 255, alpha: 1)
     }
 

@@ -282,6 +282,15 @@ def test_family_color():
         assert runners.body_color(Mood(100, 4, unlimited=True), dark) == runners.critical(dark)
 
 
+def test_numbers_match_the_animals():
+    from PySide6.QtGui import QColor
+    from hmu import figures, runners, ui
+    for dark in (True, False):
+        colors = ui.Colors(dark)
+        for level, animal in (("warning", runners.warning), ("critical", runners.critical)):
+            assert figures.Figures._color(None, colors, level) == QColor(animal(dark)), (level, dark)
+
+
 if __name__ == "__main__":
     want, failed = sys.argv[1:], 0
     for name, f in list(globals().items()):

@@ -175,8 +175,9 @@ class Figures(QObject):
         p.drawText(QPointF(x if align == "left" else x + width - w if align == "right" else x + (width - w) / 2, cy + m.capHeight() / 2), s)
 
     def _color(self, colors, level):
-        # The red of the animals, so a number and its animal match.
-        return colors.ink(0.6) if level == "stale" else QColor(runners.critical(colors.dark)) if level == "critical" else colors.level(level)
+        # The red and orange of the animals, so a number and its animal match.
+        alarm = {"critical": runners.critical, "warning": runners.warning}.get(level)
+        return colors.ink(0.6) if level == "stale" else QColor(alarm(colors.dark)) if alarm else colors.level(level)
 
     def _draw_numbers(self, p, colors):
         for provider, rows in self.numbers.items():

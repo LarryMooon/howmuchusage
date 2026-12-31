@@ -454,7 +454,7 @@ class App(QObject):
         key = (self.settings.claudeRunner, tint, c.dark)
         if key != self.icon_key:
             self.icon_key = key
-            self.tray.setIcon(figures.face_icon(self.settings.claudeRunner, QColor(runners.critical(c.dark)) if tint == "red" else getattr(c, tint)))
+            self.tray.setIcon(figures.face_icon(self.settings.claudeRunner, QColor((runners.critical if tint == "red" else runners.warning)(c.dark)) if tint != "primary" else c.primary))
         tip = figures.tooltip(self.store)
         if self.tray.toolTip() != tip:
             self.tray.setToolTip(tip)
