@@ -1424,6 +1424,34 @@ final class CatHouseTests: XCTestCase {
         XCTAssertEqual(house.cats.filter(\.isKitten).count, CatHouse.maxKittens)
     }
 
+    func testAFamilyHasOneColorThatCanBeSeen() {
+        // White on dark bars, near black on light ones, unless little is left.
+        for dark in [true, false] {
+            func body(_ left: Int, sleeping: Bool = false) -> UInt32 { Runners.body(PalMood(session: left, weekly: 60, sleeping: sleeping), darkBar: dark) }
+            XCTAssertEqual(body(60), Runners.ink(darkBar: dark))
+            XCTAssertEqual(body(10), Runners.warning(darkBar: dark))
+            XCTAssertEqual(body(5), Runners.critical(darkBar: dark))
+            XCTAssertEqual(body(0, sleeping: true), Runners.ink(darkBar: dark))
+        }
+        // Red mother, red little ones: no white or half-faded red anywhere.
+        let size = (w: 200, h: 130)
+        for look in RunnerLook.allCases where look != .silhouette {
+            let context = CGContext(data: nil, width: size.w, height: size.h, bitsPerComponent: 8, bytesPerRow: size.w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            context.translateBy(x: 0, y: CGFloat(size.h)); context.scaleBy(x: 5, y: -5); context.translateBy(x: 0, y: 4)
+            RunnerPicture(look: look, figures: [.init(provider: .claude, kind: .cat, mood: PalMood(session: 4, weekly: 60), pose: .init(move: .walk, step: 2), kittens: 2)]).draw(in: context, darkBar: true)
+            let bytes = context.data!.assumingMemoryBound(to: UInt8.self)
+            var red = 0, white = 0
+            // Above the ground line.
+            for y in 0..<(size.h - 30) { for x in 0..<size.w {
+                let i = (y * size.w + x) * 4
+                guard bytes[i + 3] > 250 else { continue }
+                if bytes[i] > 240, abs(Int(bytes[i + 1]) - 0x76) < 6 { red += 1 }
+                if bytes[i + 1] > 230 { white += 1 }
+            } }
+            XCTAssertGreaterThan(red, 1_000); XCTAssertEqual(white, 0)
+        }
+    }
+
     func testMenuBarMotherCarriesHerKittensWithoutGrowing() {
         let now = Date(timeIntervalSinceReferenceDate: 820_000_000), mood = PalMood(session: 50, weekly: 50)
         var stage = RunnerStage(now: now) { $0.upperBound }

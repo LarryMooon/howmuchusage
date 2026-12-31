@@ -1,5 +1,13 @@
 # Howmuchusage Release Notes
 
+## 2.8.5
+
+- Low usage is easy to see in the menu bar. With 10% or less left the whole animal is drawn in a solid color, a lighter red or orange on dark menu bars and a deeper one on light ones. Before, it was half transparent and sank into a colored bar.
+- Kittens have the color of their mother. They used to stay white on a red one.
+- The numbers in the menu bar have the red and orange of the animals too. At 6 to 10% they were a yellow that was nearly invisible on light bars.
+- The tip of the tail is no longer cut off when a limit is full.
+- Windows gets the same changes and the same number.
+
 ## 2.8.4
 
 - The cats no longer sit inside one another: one to a windowsill, sofa seat, shelf or box, and on the floor they stop beside whoever is already there. Kittens climb on their mother one at a time.

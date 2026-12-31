@@ -99,7 +99,7 @@ public struct RunnerPicture: Hashable, Sendable {
         let time = CGFloat(sceneTick) * CGFloat(RunnerStage.tick)
         // Comes together, stays, goes back.
         let near = u < 0.25 ? u / 0.25 : u > 0.8 ? (1 - u) / 0.2 : 1
-        let ink: UInt32 = darkBar ? 0xFFFFFF : 0x16181D
+        let ink = Runners.ink(darkBar: darkBar)
 
         for (slot, figure) in figures.enumerated() where only == nil || only == slot {
             var figure = figure
@@ -192,7 +192,8 @@ public struct RunnerPicture: Hashable, Sendable {
             .map { CGPoint(x: $0.x, y: max($0.y, 9.2)) }
         let shown = figure.kittens > 3 ? 2 : figure.kittens
         for i in (0..<shown).reversed() {
-            var mood = PalMood(session: 100, weekly: 100, blinking: (figure.pose.step + i * 3) % 11 == 0)
+            // One family, one color: asleep as faint as she is, red when she is.
+            var mood = PalMood(session: figure.mood.sleeping ? 0 : 100, weekly: 100, blinking: (figure.pose.step + i * 3) % 11 == 0)
             mood.sleeping = figure.mood.sleeping
             let pose = RunnerPose(move: .loaf, step: (figure.pose.step + i * 4) % RunnerPose.steps(.loaf))
             context.saveGState()
@@ -203,7 +204,7 @@ public struct RunnerPicture: Hashable, Sendable {
             context.saveGState(); context.setBlendMode(.clear); context.setLineWidth(look == .line ? 0.1 : 3); context.setLineJoin(.round)
             for path in Runners.parts(figure.kind, pose).near { context.addPath(path); context.drawPath(using: .fillStroke) }
             context.restoreGState()
-            Runners.draw(style, mood: mood, pose: pose, in: context)
+            Runners.draw(style, mood: mood, pose: pose, tint: Runners.body(figure.mood, darkBar: darkBar), lineWidth: 1.7, in: context)
             context.restoreGState()
         }
         guard figure.kittens > shown else { return }

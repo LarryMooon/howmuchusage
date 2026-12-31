@@ -336,14 +336,34 @@ public enum Runners {
 
     public static func accent(_ provider: Provider) -> UInt32 { provider == .claude ? 0xFF9C52 : 0x5CBCF7 }
 
+    public static func ink(darkBar: Bool) -> UInt32 { darkBar ? 0xFFFFFF : 0x16181D }
+
+    /// Little left. Menu bars take the wallpaper's color: a pure red sinks into
+    /// a blue one, so it is lighter on dark bars and deeper on light ones.
+    public static func critical(darkBar: Bool) -> UInt32 { darkBar ? 0xFF766E : 0xD11F2A }
+    public static func warning(darkBar: Bool) -> UInt32 { darkBar ? 0xFFB84D : 0xB85C00 }
+
+    /// The color of a limit with this much left; nil while there is plenty.
+    static func alarm(_ left: Int?, darkBar: Bool) -> UInt32? {
+        guard let left, left <= 10 else { return nil }
+        return left <= 5 ? critical(darkBar: darkBar) : warning(darkBar: darkBar)
+    }
+
+    /// What the whole animal is drawn in, and the little ones on its back.
+    static func body(_ mood: PalMood, darkBar: Bool) -> UInt32 {
+        let main = mood.unlimited ? mood.weekly : mood.session ?? mood.weekly
+        return mood.waiting || mood.sleeping ? ink(darkBar: darkBar) : alarm(main, darkBar: darkBar) ?? ink(darkBar: darkBar)
+    }
+
     /// Draws one animal facing right in a 40 × 22 box, y growing downward.
+    /// `tint` replaces the color its mood would give it.
     public static func draw(_ style: Style, mood: PalMood, pose: RunnerPose, earTwitch: Bool = false,
-                            costume: RunnerCostume = .none, in context: CGContext) {
+                            costume: RunnerCostume = .none, tint: UInt32? = nil, lineWidth: CGFloat = 1.3, in context: CGContext) {
         let parts = parts(style.kind, pose, earTwitch: earTwitch)
         let main = mood.unlimited ? mood.weekly : mood.session ?? mood.weekly
-        let left = CGFloat(mood.waiting ? 0 : main ?? 0) / 100
-        let ink: UInt32 = style.darkBar ? 0xFFFFFF : 0x16181D
-        let body: UInt32 = mood.waiting || mood.sleeping ? ink : (main ?? 100) <= 5 ? 0xFF5358 : (main ?? 100) <= 10 ? 0xFFA62B : ink
+        let body = tint ?? body(mood, darkBar: style.darkBar)
+        // With this little left the color says it. A faint red could not be seen.
+        let left = body != ink(darkBar: style.darkBar) ? 1 : CGFloat(mood.waiting ? 0 : main ?? 0) / 100
 
         // The remaining part, counted from the head, is solid; the rest is faint.
         func figure(_ rgb: UInt32) {
@@ -363,7 +383,7 @@ public enum Runners {
             case .line:
                 context.addPath(outline(style.kind, pose, earTwitch, parts))
                 parts.cuts.forEach { context.addPath($0) }
-                context.setStrokeColor(color(rgb)); context.setLineWidth(1.3); context.setLineJoin(.round)
+                context.setStrokeColor(color(rgb)); context.setLineWidth(lineWidth); context.setLineJoin(.round)
                 context.strokePath()
             }
             // Without eyes here, a half-faded face would lose its look.
@@ -373,11 +393,12 @@ public enum Runners {
         // Measured along the animal itself, whatever pose it is in.
         var bounds = CGRect.null
         for path in parts.near { bounds = bounds.union(path.boundingBoxOfPath) }
-        let edge = bounds.maxX - bounds.width * left
+        // The line is drawn half outside the shape: all or nothing cuts nowhere.
+        let edge = left >= 1 ? -2 : left <= 0 ? width + 2 : bounds.maxX - bounds.width * left
         if left < 1 {
             context.saveGState()
             context.clip(to: CGRect(x: -2, y: -4, width: edge + 2, height: height + 8))
-            context.setAlpha(mood.sleeping || body != ink ? 0.55 : 0.38)
+            context.setAlpha(mood.sleeping ? 0.55 : 0.38)
             figure(body)
             context.restoreGState()
         }
@@ -393,7 +414,6 @@ public enum Runners {
 
     /// The ground is the week. It stays put while the animal hops or turns.
     public static func drawGround(_ provider: Provider, mood: PalMood, darkBar: Bool, in context: CGContext) {
-        let ink: UInt32 = darkBar ? 0xFFFFFF : 0x16181D
         // A plan with one limit shows it in the body.
         if !mood.unlimited, let weekly = mood.weekly, mood.session != nil, !mood.waiting {
             let y: CGFloat = 20.7, h: CGFloat = 1.3, x: CGFloat = 1, w = width - 2
@@ -403,9 +423,9 @@ public enum Runners {
                 context.addPath(CGPath(roundedRect: CGRect(x: x, y: y, width: max(w, h), height: h), cornerWidth: h / 2, cornerHeight: h / 2, transform: nil))
                 context.fillPath()
             }
-            bar(x, w, color(ink, 0.24))
+            bar(x, w, color(ink(darkBar: darkBar), 0.24))
             let n = w * CGFloat(max(0, min(100, weekly))) / 100
-            bar(x + w - n, n, color(weekly <= 5 ? 0xFF5358 : weekly <= 10 ? 0xFFA62B : accent(provider)))
+            bar(x + w - n, n, color(alarm(weekly, darkBar: darkBar) ?? accent(provider)))
         }
     }
 

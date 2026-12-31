@@ -264,14 +264,34 @@ def accent(provider): return 0xFF9C52 if provider == "claude" else 0x5CBCF7
 def bar_ink(dark): return 0xFFFFFF if dark else 0x16181D
 
 
-def draw(c, kind, look, provider, dark, mood, move, step, twitch=False, costume="none"):
-    """One animal facing right in a 40 × 22 box."""
+def critical(dark):
+    """Little left. A pure red sinks into a colored taskbar, so it is lighter
+    on dark ones and deeper on light ones."""
+    return 0xFF766E if dark else 0xD11F2A
+
+
+def warning(dark): return 0xFFB84D if dark else 0xB85C00
+
+
+def alarm(left, dark):
+    """The color of a limit with this much left; None while there is plenty."""
+    return None if left is None or left > 10 else critical(dark) if left <= 5 else warning(dark)
+
+
+def body_color(mood, dark):
+    """What the whole animal is drawn in, and the little ones on its back."""
+    main = mood.weekly if mood.unlimited or mood.session is None else mood.session
+    return bar_ink(dark) if mood.waiting or mood.sleeping else alarm(main, dark) or bar_ink(dark)
+
+
+def draw(c, kind, look, provider, dark, mood, move, step, twitch=False, costume="none", tint=None, line=1.3):
+    """One animal facing right in a 40 × 22 box. `tint` replaces the color its
+    mood would give it."""
     ps = parts(kind, move, step, twitch)
     main = mood.weekly if mood.unlimited else mood.session if mood.session is not None else mood.weekly
-    left = (0 if mood.waiting else main or 0) / 100
-    ink = bar_ink(dark)
-    level = 100 if main is None else main
-    body = ink if mood.waiting or mood.sleeping else 0xFF5358 if level <= 5 else 0xFFA62B if level <= 10 else ink
+    body = tint or body_color(mood, dark)
+    # With this little left the color says it. A faint red could not be seen.
+    left = 1 if body != bar_ink(dark) else (0 if mood.waiting else main or 0) / 100
 
     # The remaining part, counted from the head, is solid; the rest is faint.
     def figure(rgb):
@@ -298,7 +318,7 @@ def draw(c, kind, look, provider, dark, mood, move, step, twitch=False, costume=
             for cut in ps.cuts:
                 c.add(cut)
             c.stroke_color(color(rgb))
-            c.width(1.3)
+            c.width(line)
             c.round_join()
             c.stroke()
         # Without eyes here, a half-faded face would lose its look.
@@ -310,11 +330,12 @@ def draw(c, kind, look, provider, dark, mood, move, step, twitch=False, costume=
     bounds = QRectF()
     for path in ps.near:
         bounds = bounds.united(path.q.boundingRect())
-    edge = bounds.right() - bounds.width() * left
+    # The line is drawn half outside the shape: all or nothing cuts nowhere.
+    edge = -2 if left >= 1 else WIDTH + 2 if left <= 0 else bounds.right() - bounds.width() * left
     if left < 1:
         c.save()
         c.clip_rect(-2, -4, edge + 2, HEIGHT + 8)
-        c.alpha(c.p.opacity() * (0.55 if mood.sleeping or body != ink else 0.38))
+        c.alpha(c.p.opacity() * (0.55 if mood.sleeping else 0.38))
         figure(body)
         c.restore()
     if left > 0:
@@ -343,7 +364,7 @@ def draw_ground(c, provider, mood, dark):
     bar(x, w, color(bar_ink(dark), 0.24))
     weekly = mood.weekly
     n = w * max(0, min(100, weekly)) / 100
-    bar(x + w - n, n, color(0xFF5358 if weekly <= 5 else 0xFFA62B if weekly <= 10 else accent(provider)))
+    bar(x + w - n, n, color(alarm(weekly, dark) or accent(provider)))
 
 
 _outlines = {}
