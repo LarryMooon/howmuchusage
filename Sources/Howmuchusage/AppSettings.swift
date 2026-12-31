@@ -3,7 +3,7 @@ import UsageCore
 
 enum AppInfo {
     static var version: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.8.5-dev"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.8.6-dev"
     }
 }
 
@@ -109,6 +109,7 @@ final class AppSettings: ObservableObject {
         // Renamed so everyone starts with renewal off: the first Keychain
         // write-back (via `security -i`) truncated logins longer than ~2 KB.
         static let claudeAutoRefresh = "claudeAutoRefreshV2"
+        static let renewHint = "renewHint"
         static let codexPath = "codexPath"
         static let hasLaunchedBefore = "hasLaunchedBefore"
     }
@@ -229,6 +230,11 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(claudeAutoRefresh, forKey: Key.claudeAutoRefresh) }
     }
 
+    /// Offer that in the popover while it is off. Closing the hint keeps it away.
+    @Published var renewHint: Bool {
+        didSet { defaults.set(renewHint, forKey: Key.renewHint) }
+    }
+
     @Published var codexPath: String? {
         didSet { defaults.set(codexPath, forKey: Key.codexPath) }
     }
@@ -261,6 +267,7 @@ final class AppSettings: ObservableObject {
         autoUpdate = defaults.object(forKey: Key.autoUpdate) as? Bool ?? true
         claudeConnected = defaults.bool(forKey: Key.claudeConnected)
         claudeAutoRefresh = defaults.object(forKey: Key.claudeAutoRefresh) as? Bool ?? false
+        renewHint = defaults.object(forKey: Key.renewHint) as? Bool ?? true
         codexPath = defaults.string(forKey: Key.codexPath)
     }
 

@@ -1,5 +1,10 @@
 # Howmuchusage Release Notes
 
+## 2.8.6
+
+- When automatic login renewal is off, a small line under the Claude limits says so. Without it the usage stops after some hours unless Claude Code is opened. "Turn on" switches it on; the × hides the line for good.
+- Windows gets the same line and the same number.
+
 ## 2.8.5
 
 - Low usage is easy to see in the menu bar. With 10% or less left the whole animal is drawn in a solid color, a lighter red or orange on dark menu bars and a deeper one on light ones. Before, it was half transparent and sank into a colored bar.

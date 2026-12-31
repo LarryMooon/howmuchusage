@@ -262,7 +262,8 @@ class Store(QObject):
         self.settings.claudeAutoRefresh = on
         self.claude.set_auto_refresh(on)
         if on and self.states["claude"].connection[1] == "expired":
-            self.kick("claude")
+            # At once, like "Retry": waiting out the interval looks broken.
+            self.connect_claude()
 
     def open_claude(self):
         """A console with `claude`, which starts its own sign-in if needed."""

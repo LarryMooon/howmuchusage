@@ -275,7 +275,8 @@ final class UsageStore: ObservableObject {
         settings.claudeAutoRefresh = enabled
         claude.setAutoRefresh(enabled)
         if enabled, case .needsSetup(.claudeExpired) = state(for: .claude).connection {
-            kick(.claude)
+            // At once, like "Retry": waiting out the interval looks broken.
+            connectClaude()
         }
     }
 

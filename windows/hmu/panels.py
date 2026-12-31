@@ -435,7 +435,20 @@ class UsagePanel(Panel, SettingsPart):
             step()
             y += self.wrapped(p, text.message(message), m, y, w, 10.5) + 6
             y = self.setup_buttons(p, need, m, y)
+        s = self.settings
+        if provider == "claude" and s.claudeConnected and not s.claudeAutoRefresh and s.renewHint and kind != "connecting":
+            y = self.renew_hint(p, m, step(), w)
         return y if y > top else top
+
+    def renew_hint(self, p, m, y, w):
+        """Small, until it is switched on or closed: without it the usage stops
+        whenever Claude Code has not been opened for some hours."""
+        tip = t("로그인이 만료되면 앱이 갱신하고 Claude Code에도 저장해요.", "When the login expires, the app renews it and saves it for Claude Code too.")
+        used = self.text(p, t("로그인 자동 갱신이 꺼져 있어요", "Automatic login renewal is off"), m, y, 10, color=self.colors.secondary, height=14)
+        self.hit((m, y, used, 14), tip=tip, key="renew hint")
+        self.link(p, t("켜기", "Turn on"), m + used + 7, y, 10, lambda: self.store.set_auto_refresh(True), 14, tip)
+        self.icon_button(p, "close", m + w - 16, y, t("이 안내 숨기기", "Hide this hint"), lambda: setattr(self.settings, "renewHint", False), size=6.5, box=(16, 14))
+        return y + 14
 
     def notice(self, p, message, m, y, w):
         if not self.measuring:
