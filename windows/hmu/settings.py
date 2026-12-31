@@ -9,7 +9,7 @@ NEWS = 2  # counts releases with something worth announcing; 2: the cat house
 DEFAULTS = dict(
     displayMode="both", menuBarSize="auto", menuBarStyle="bars", claudePal="fox", codexPal="cat", claudeRunner="cat", codexRunner="cat",
     showHouse=True, floating=False, floatFolded=False, floatHouse=True, floatRows=True, floatAway=False, floatOpacity=1.0, floatPlace=[],
-    reduceMotion=False, easeWhenBusy=False, palNumbers=False, autoUpdate=True, claudeConnected=False, claudeAutoRefresh=False, codexPath=None,
+    reduceMotion=False, easeWhenBusy=False, palNumbers=False, autoUpdate=True, claudeConnected=False, claudeAutoRefresh=False, renewHint=True, codexPath=None,
     hasLaunchedBefore=False, seenNews=0,
     # Not choices: the last values and when the servers were last asked.
     lastClaude=None, lastCodex=None, claudePoll=None, weeklyPause=None)

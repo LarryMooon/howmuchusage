@@ -94,6 +94,31 @@ def test_popover():
     spin()
 
 
+def test_renew_hint():
+    x.show_popover()
+    spin(0.1)
+    p, turn_on, hide = x.popover.panel, A.text.t("켜기", "Turn on"), A.text.t("이 안내 숨기기", "Hide this hint")
+
+    def shown():
+        x.render()
+        spin()
+        return any(h[6] == turn_on for h in p.hits)
+    assert not s.claudeAutoRefresh and shown()
+    tall = p.height()
+    click(p, turn_on)
+    assert s.claudeAutoRefresh and x.store.claude.auto_refresh and not shown() and p.height() < tall
+    x.store.set_auto_refresh(False)
+    assert shown(), "switched off again, it is back"
+    s.claudeConnected = False
+    assert not shown(), "nothing to renew"
+    s.claudeConnected = True
+    assert shown()
+    click(p, hide)
+    assert not s.renewHint and not s.claudeAutoRefresh and not shown()
+    s.renewHint = True
+    x.popover.close_()
+
+
 def test_outside():
     x.show_popover()
     spin(0.1)
