@@ -8,10 +8,10 @@ import webbrowser
 from contextlib import contextmanager
 
 from PySide6.QtCore import QEasingCurve, QObject, QPointF, QRect, QRectF, Qt, QTimer, QVariantAnimation
-from PySide6.QtGui import QAction, QCursor, QKeySequence, QPainter, QShortcut
+from PySide6.QtGui import QAction, QColor, QCursor, QKeySequence, QPainter, QShortcut
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 
-from . import figures, text, win
+from . import figures, runners, text, win
 from .house_view import HouseCanvas
 from .models import Workload
 from .panels import AUTHOR, NewsPanel, UsagePanel
@@ -454,7 +454,7 @@ class App(QObject):
         key = (self.settings.claudeRunner, tint, c.dark)
         if key != self.icon_key:
             self.icon_key = key
-            self.tray.setIcon(figures.face_icon(self.settings.claudeRunner, getattr(c, tint)))
+            self.tray.setIcon(figures.face_icon(self.settings.claudeRunner, QColor(runners.critical(c.dark)) if tint == "red" else getattr(c, tint)))
         tip = figures.tooltip(self.store)
         if self.tray.toolTip() != tip:
             self.tray.setToolTip(tip)

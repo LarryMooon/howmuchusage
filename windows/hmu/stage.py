@@ -163,7 +163,8 @@ class Picture:
         places = [low, (nxt[0] - (0 if seated else 1.6), nxt[1]), ((low[0] + nxt[0]) / 2 - 0.4, min(low[1], nxt[1]) - (0 if seated else 4.8))]
         shown = 2 if f.kittens > 3 else f.kittens
         for i in reversed(range(shown)):
-            mood = Mood(100, 100, sleeping=f.mood.sleeping, blinking=(f.step + i * 3) % 11 == 0)
+            # One family, one color: asleep as faint as she is, red when she is.
+            mood = Mood(0 if f.mood.sleeping else 100, 100, sleeping=f.mood.sleeping, blinking=(f.step + i * 3) % 11 == 0)
             step = (f.step + i * 4) % STEPS["loaf"]
             c.save()
             # The menu bar ends just above; ears must not be cut off.
@@ -182,7 +183,8 @@ class Picture:
                 c.fill_stroke()
             c.blend(NORMAL)
             c.restore()
-            runners.draw(c, f.kind, self.look, f.provider, dark, mood, "loaf", step)
+            runners.draw(c, f.kind, self.look, f.provider, dark, mood, "loaf", step,
+                         tint=runners.body_color(f.mood, dark), line=1.7)
             c.restore()
         if f.kittens > shown:
             badge(c, f"+{f.kittens - shown}", f.provider, mirrored)

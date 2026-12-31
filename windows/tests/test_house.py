@@ -271,6 +271,17 @@ def test_too_many():
     assert sum(not c.is_kitten for c in h.cats) == 12 and h.hidden_adults == 3 and sum(c.is_kitten for c in h.cats) == 6
 
 
+def test_family_color():
+    # One family, one color: ink while there is plenty, then orange, then red.
+    from hmu import runners
+    from hmu.models import Mood
+    for dark in (True, False):
+        body = lambda left, **k: runners.body_color(Mood(left, 60, **k), dark)
+        assert body(60) == body(11) == body(0, sleeping=True) == body(0, waiting=True) == runners.bar_ink(dark)
+        assert body(10) == runners.warning(dark) and body(5) == runners.critical(dark)
+        assert runners.body_color(Mood(100, 4, unlimited=True), dark) == runners.critical(dark)
+
+
 if __name__ == "__main__":
     want, failed = sys.argv[1:], 0
     for name, f in list(globals().items()):
