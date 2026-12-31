@@ -313,6 +313,7 @@ struct ServiceLimits: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             ConnectionView(store: store, provider: provider, state: state)
+            if provider == .claude { RenewHint(store: store, settings: store.settings, connection: state.connection) }
         }
     }
 
@@ -373,6 +374,9 @@ struct LimitLine: View {
                 .minimumScaleFactor(0.8)
                 .frame(width: 58, alignment: .trailing)
         }
+        // Text that may shrink to its width must not shrink when the window
+        // is a fraction of a point short.
+        .fixedSize(horizontal: false, vertical: true)
         .help(help)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(provider.displayName) \(model ?? UIText.windowLabel(line.label)): \(line.isPaused ? percent : UIText.t("\(percent) 남음", "\(percent) left"))")
@@ -573,6 +577,47 @@ struct ConnectionView: View {
             Button(UIText.t("Claude Code 열기", "Open Claude Code")) { store.openClaudeSignIn() }
             Button(UIText.t("다시 시도", "Retry")) { store.kick(.claude) }
         }
+    }
+}
+
+/// Small, until it is switched on or closed: without renewal the usage stops
+/// whenever Claude Code has not been opened for some hours.
+struct RenewHint: View {
+    let store: UsageStore
+    @ObservedObject var settings: AppSettings
+    let connection: ConnectionState
+
+    var body: some View {
+        if settings.claudeConnected, !settings.claudeAutoRefresh, settings.renewHint, !isConnecting {
+            let tip = UIText.t("로그인이 만료되면 앱이 갱신하고 Claude Code에도 저장해요.", "When the login expires, the app renews it and saves it for Claude Code too.")
+            let hide = UIText.t("이 안내 숨기기", "Hide this hint")
+            HStack(spacing: 7) {
+                Text(UIText.t("로그인 자동 갱신이 꺼져 있어요", "Automatic login renewal is off"))
+                    .foregroundStyle(.secondary)
+                    .help(tip)
+                Button(UIText.t("켜기", "Turn on")) { store.setClaudeAutoRefresh(true) }
+                    .buttonStyle(.link)
+                    .help(tip)
+                Spacer(minLength: 0)
+                Button { settings.renewHint = false } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 7.5, weight: .semibold))
+                        .frame(width: 16, height: 14)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help(hide)
+                .accessibilityLabel(hide)
+            }
+            .font(.system(size: 10))
+            .lineLimit(1)
+        }
+    }
+
+    private var isConnecting: Bool {
+        if case .connecting = connection { return true }
+        return false
     }
 }
 
