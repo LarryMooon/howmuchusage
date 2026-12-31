@@ -116,6 +116,18 @@ def test_renew_hint():
     click(p, hide)
     assert not s.renewHint and not s.claudeAutoRefresh and not shown()
     s.renewHint = True
+    # With an expired login it starts at once, not after the usual interval.
+    state, kick, kicked = x.store.states["claude"], x.store.kick, []
+    before = state.connection, state.poll
+    x.store.kick = lambda p, *a: kicked.append(p)
+    try:
+        state.connection = ("setup", "expired", "")
+        x.store.set_auto_refresh(True)
+        assert state.connection[0] == "connecting" and state.poll is not before[1] and kicked == ["claude"]
+    finally:
+        x.store.kick = kick
+        state.connection, state.poll = before
+        x.store.set_auto_refresh(False)
     x.popover.close_()
 
 
@@ -333,9 +345,11 @@ def test_widgets():
             spin(0.06)
             assert strip.geometry() != plain, "nothing says that it moved"
             win.taskbar_choices = lambda: (1, 1)
-            for _ in range(3):
+            for _ in range(33):  # the answer comes from another thread
                 strip.place()
                 spin(0.06)
+                if strip.geometry() == plain:
+                    break
             assert strip.geometry() == plain
         finally:
             win.taskbar_choices, n.PAUSE = real, 0
