@@ -15,7 +15,7 @@ from pathlib import Path
 from . import models, text
 from .local import CLAUDE, HOME, NO_WINDOW, write_atomic
 
-VERSION = "2.8.5"
+VERSION = "2.8.6"
 AGENT = f"Howmuchusage/{VERSION} (Windows usage viewer)"
 USAGE = "https://api.anthropic.com/api/oauth/usage"
 PROFILE = "https://api.anthropic.com/api/oauth/profile"
