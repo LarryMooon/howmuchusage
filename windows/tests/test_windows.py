@@ -163,7 +163,7 @@ def test_three_services():
         x.show_popover()
         x.popover.panel.open_settings()
         spin(0.1)
-        click(x.popover.panel, t_("Antigravity 보이기", "Show Antigravity"))
+        click(x.popover.panel, "service antigravity")
         assert s.services == ["claude", "codex", "antigravity"] and not agy.snapshot
         agy.connection = ("setup", "agyOut", A.text.AGY_OUT)
         x.popover.panel.close_settings()
