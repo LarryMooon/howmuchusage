@@ -22,6 +22,9 @@ enum SetupNeed: Equatable {
     case claudeNotSignedIn
     case claudeExpired
     case claudeRelogin(String)
+    case antigravityNotInstalled
+    case antigravityNotConnected
+    case antigravityNoValue
 
     var message: String {
         switch self {
@@ -32,6 +35,9 @@ enum SetupNeed: Equatable {
         case .claudeNotSignedIn: return ClaudeProviderError.notSignedIn.errorDescription ?? ""
         case .claudeExpired: return ClaudeProviderError.tokenExpired.errorDescription ?? ""
         case .claudeRelogin(let detail): return detail
+        case .antigravityNotInstalled: return "Antigravity CLI (agy) has not run on this Mac yet."
+        case .antigravityNotConnected: return "Connect to get the limits from the Antigravity CLI while you use it."
+        case .antigravityNoValue: return "Connected. Use the Antigravity CLI once and its limits appear."
         }
     }
 }
@@ -56,7 +62,7 @@ struct ProviderState {
 /// local activity and Codex push notifications.
 @MainActor
 final class UsageStore: ObservableObject {
-    @Published private(set) var states: [Provider: ProviderState] = [.claude: ProviderState(), .codex: ProviderState()]
+    @Published private(set) var states: [Provider: ProviderState] = Dictionary(uniqueKeysWithValues: Provider.allCases.map { ($0, ProviderState()) })
     /// Ticks so relative times, freshness and passed resets re-render.
     @Published private(set) var now = Date()
     /// How hard each service works on this Mac right now (0 resting, 1 working,
@@ -85,15 +91,17 @@ final class UsageStore: ObservableObject {
     private let claude: ClaudeProvider
     private let codexLog = CodexSessionLogSource()
     let bridge = StatuslineBridge()
+    let antigravity = AntigravityBridge()
 
     private var loops: [Provider: Task<Void, Never>] = [:]
-    private var wakers: [Provider: Waker] = [.claude: Waker(), .codex: Waker()]
+    private var wakers: [Provider: Waker] = Dictionary(uniqueKeysWithValues: Provider.allCases.map { ($0, Waker()) })
     private var clock: Timer?
     private var activityTimer: Timer?
     private var workloadTimer: Timer?
     private let workload = WorkloadMonitor()
     private var lastCodexLogChange: Date?
     private var lastBridgeChange: Date?
+    private var lastAntigravityChange: Date?
     private let pathMonitor = NWPathMonitor()
     private var networkWasDown = false
     private var activity: NSObjectProtocol?
@@ -183,14 +191,15 @@ final class UsageStore: ObservableObject {
         let freshness = Freshness.evaluate(
             observedAt: snapshot.observedAt,
             now: now,
-            liveWindow: PollPolicy.for(provider).liveWindow
+            liveWindow: PollPolicy.for(provider).liveWindow,
+            staleAfter: PollPolicy.for(provider).staleAfter
         )
         return snapshot.source == .claudeWeeklyCache && freshness == .live ? .recent : freshness
     }
 
     /// Providers drawn in the menu bar: selected ones that are set up or have data.
     var visibleProviders: [Provider] {
-        let selected = settings.displayMode.providers
+        let selected = settings.services
         let ready = selected.filter { state(for: $0).snapshot != nil || !state(for: $0).needsSetup }
         return ready.isEmpty ? selected : ready
     }
@@ -220,7 +229,7 @@ final class UsageStore: ObservableObject {
     func refreshNow() {
         let now = Date()
         var waiting: [String] = []
-        for provider in settings.displayMode.providers {
+        for provider in settings.services {
             let wait = PollPolicy.for(provider).waitBeforeManualRequest(state: state(for: provider).poll, now: now)
             if wait >= 1 {
                 waiting.append("\(provider.displayName) in \(UsageFormat.duration(wait))")
@@ -252,6 +261,23 @@ final class UsageStore: ObservableObject {
     }
 
     // MARK: - Account actions
+
+    /// Points agy's statusline at this app, or gives the old one back.
+    func setAntigravity(connected: Bool) throws {
+        if connected {
+            let executable = Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])
+            try antigravity.hook.install(appExecutable: executable)
+        } else {
+            try antigravity.hook.uninstall()
+            antigravity.forget()
+        }
+        refreshAntigravity()
+        checkSessions()
+    }
+
+    func connectAntigravity() {
+        do { try setAntigravity(connected: true) } catch { update(.antigravity) { $0.connection = .failing(error.localizedDescription) } }
+    }
 
     func connectClaude() {
         settings.claudeConnected = true
@@ -372,6 +398,7 @@ final class UsageStore: ObservableObject {
         switch provider {
         case .codex: await refreshCodex(started: started)
         case .claude: await refreshClaude(started: started)
+        case .antigravity: refreshAntigravity()
         }
     }
 
@@ -395,6 +422,25 @@ final class UsageStore: ObservableObject {
                 if case .connecting = state.connection, connection == .needsSetup(.codexSignedOut) { return }
                 state.connection = connection
             }
+        }
+    }
+
+    /// Reads what the CLI last said; nothing is asked.
+    private func refreshAntigravity() {
+        guard antigravity.isInstalled else {
+            return update(.antigravity) {
+                $0.snapshot = nil
+                $0.connection = .needsSetup(antigravity.isCLIPresent ? .antigravityNotConnected : .antigravityNotInstalled)
+            }
+        }
+        guard let snapshot = antigravity.latestSnapshot() else {
+            return update(.antigravity) { $0.connection = .needsSetup(.antigravityNoValue) }
+        }
+        // The file is the whole truth: nothing older is mixed in.
+        update(.antigravity) {
+            $0.poll.recordSuccess(at: Date(), usageChanged: snapshot.hasDifferentUsage(than: $0.snapshot))
+            $0.snapshot = snapshot
+            $0.connection = .connected
         }
     }
 
@@ -477,7 +523,7 @@ final class UsageStore: ObservableObject {
 
     private func restoreLastValues() {
         for provider in Provider.allCases {
-            guard provider != .claude || settings.claudeConnected,
+            guard provider != .antigravity, provider != .claude || settings.claudeConnected,
                   let data = UserDefaults.standard.data(forKey: Self.lastValueKey(provider)),
                   let snapshot = try? JSONDecoder().decode(UsageSnapshot.self, from: data),
                   Date().timeIntervalSince(snapshot.observedAt) < 8 * 86_400 else { continue }
@@ -540,7 +586,7 @@ final class UsageStore: ObservableObject {
     }
 
     /// The sessions of the services shown.
-    var houseSessions: [AgentSession] { sessions.filter { settings.displayMode.providers.contains($0.provider) } }
+    var houseSessions: [AgentSession] { sessions.filter { settings.services.contains($0.provider) } }
 
     /// Subagents a service is running right now.
     func kittens(for provider: Provider) -> Int {
@@ -609,11 +655,15 @@ final class UsageStore: ObservableObject {
     /// is moving, so ask the servers soon.
     private func checkLocalActivity() {
         let source = codexLog
-        let bridge = self.bridge
+        let bridge = self.bridge, antigravity = self.antigravity
         Task {
-            let (codexChange, bridgeChange) = await Task.detached(priority: .utility) {
-                (source.newestModificationDate(), bridge.bridgeFileModificationDate())
+            let (codexChange, bridgeChange, antigravityChange) = await Task.detached(priority: .utility) {
+                (source.newestModificationDate(), bridge.bridgeFileModificationDate(), antigravity.modificationDate())
             }.value
+            if antigravityChange != lastAntigravityChange {
+                lastAntigravityChange = antigravityChange
+                refreshAntigravity()
+            }
 
             if let codexChange, codexChange != lastCodexLogChange {
                 lastCodexLogChange = codexChange

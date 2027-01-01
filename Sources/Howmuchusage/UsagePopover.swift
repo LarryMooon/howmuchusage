@@ -187,10 +187,19 @@ private struct UsageScreen<Buttons: View, Below: View>: View {
         let margin: CGFloat = width < 340 ? 14 : 18
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 5) {
-                    if let figures {
+                if let figures, store.visibleProviders.count > 2 {
+                    // Three take the whole width; the buttons go below.
+                    HStack(spacing: 5) {
                         FigureLine(state: figures)
                         HeaderButton("chevron.down", UIText.t("사용량 막대 펼치기", "Show the usage bars")) { settings.floatRows = true }
+                    }
+                }
+                HStack(spacing: 5) {
+                    if let figures {
+                        if store.visibleProviders.count < 3 {
+                            FigureLine(state: figures)
+                            HeaderButton("chevron.down", UIText.t("사용량 막대 펼치기", "Show the usage bars")) { settings.floatRows = true }
+                        }
                         Spacer(minLength: 0)
                     } else {
                         DragHandle(onDrag: onDrag)
@@ -215,7 +224,7 @@ private struct UsageScreen<Buttons: View, Below: View>: View {
                 }
 
                 if figures == nil {
-                    ForEach(settings.displayMode.providers, id: \.self) { provider in
+                    ForEach(settings.services, id: \.self) { provider in
                         ServiceLimits(store: store, provider: provider)
                     }
                 }
@@ -244,7 +253,7 @@ private struct UsageScreen<Buttons: View, Below: View>: View {
 
     /// "Claude 9분 전 저장" for values that are not live.
     private var savedNotes: [String] {
-        settings.displayMode.providers.compactMap { provider in
+        settings.services.compactMap { provider in
             guard let snapshot = store.state(for: provider).snapshot,
                   let freshness = store.freshness(for: provider), freshness != .live else { return nil }
             return UIText.t("\(provider.displayName) \(UIText.age(since: snapshot.observedAt, now: store.now)) 저장", "\(provider.displayName) saved \(UIText.age(since: snapshot.observedAt, now: store.now))")
@@ -280,7 +289,7 @@ struct ServiceLimits: View {
                     VStack(spacing: 7) {
                         ForEach(lines.indices, id: \.self) { LimitLine(provider: provider, line: lines[$0], now: store.now, doubledUntil: doubled) }
                         ForEach(modelWindows, id: \.self) { window in
-                            LimitLine(provider: provider, line: UsageDisplay.line(for: window, freshness: freshness, now: store.now), now: store.now, model: window.modelName)
+                            LimitLine(provider: provider, line: UsageDisplay.line(for: window, freshness: freshness, now: store.now, assumesReset: provider == .antigravity), now: store.now, model: window.modelName)
                         }
                     }
                     .contentShape(Rectangle())
@@ -321,10 +330,11 @@ struct ServiceLimits: View {
         lines.contains(where: \.isUnlimited) ? UIText.t("이 요금제는 5시간 한도가 없고 주간 한도만 있어요", "This plan has no five-hour limit, only a weekly one") : nil
     }
 
-    /// Claude's per-model limits (Fable) show without a click. Codex names
-    /// are too long for a line, so those stay in the details.
+    /// Claude's per-model limits (Fable) show without a click, and so do the
+    /// other models' limits in Antigravity. Codex names are too long for a
+    /// line, so those stay in the details.
     private var modelWindows: [UsageWindow] {
-        guard provider == .claude else { return [] }
+        guard provider != .codex else { return [] }
         return store.state(for: provider).snapshot?.extraWindows.filter(\.isNamedModelLimit) ?? []
     }
 }
@@ -513,7 +523,7 @@ struct SourceLine: View {
 
     private var sourceText: String {
         var parts = [UIText.t("출처: \(snapshot.source.displayName)", "Source: \(snapshot.source.displayName)"), UIText.age(since: snapshot.observedAt, now: now)]
-        if !snapshot.source.isActiveAccountQuery { parts.append(UIText.t("이 Mac만", "this Mac only")) }
+        if !snapshot.source.isActiveAccountQuery || snapshot.source == .antigravityStatusline { parts.append(UIText.t("이 Mac만", "this Mac only")) }
         if let plan = snapshot.planName, !plan.isEmpty { parts.append(plan) }
         if let account = snapshot.accountLabel { parts.append(account) }
         return parts.joined(separator: " · ")
@@ -576,6 +586,16 @@ struct ConnectionView: View {
         case .claudeExpired:
             Button(UIText.t("Claude Code 열기", "Open Claude Code")) { store.openClaudeSignIn() }
             Button(UIText.t("다시 시도", "Retry")) { store.kick(.claude) }
+        case .antigravityNotInstalled:
+            Button(UIText.t("설치 안내 열기 ↗", "How to install ↗")) { NSWorkspace.shared.open(URL(string: "https://antigravity.google/docs/cli")!) }
+            Button(UIText.t("다시 시도", "Retry")) { store.kick(.antigravity) }
+        case .antigravityNotConnected:
+            Button(UIText.t("Antigravity 연결", "Connect Antigravity")) { store.connectAntigravity() }
+                .buttonStyle(.borderedProminent)
+                .help(UIText.t("Antigravity CLI 설정의 상태줄에 이 앱을 연결해요. 로그인 정보는 읽지 않아요. 쓰던 상태줄은 그대로 보이고, 연결을 끊으면 원래대로 돌아가요.",
+                               "Adds this app to the statusline in the Antigravity CLI's settings. No login is read. A statusline of your own keeps showing and comes back when you disconnect."))
+        case .antigravityNoValue:
+            EmptyView()
         }
     }
 }
@@ -687,6 +707,7 @@ struct SettingsScreen: View {
     let onBack: () -> Void
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var bridgeInstalled = false
+    @State private var antigravityConnected = false
     @State private var message: String?
     @State private var showMore = UserDefaults.standard.bool(forKey: "HMUOpenAdvanced")
 
@@ -705,18 +726,18 @@ struct SettingsScreen: View {
                 }
             }
 
+            ServicePicker(settings: settings)
             StylePicker(settings: settings)
             if settings.menuBarStyle.hasCharacters {
                 VStack(spacing: 6) {
-                    AnimalPicker(settings: settings, provider: .claude)
-                    AnimalPicker(settings: settings, provider: .codex)
+                    ForEach(settings.services, id: \.self) { AnimalPicker(settings: settings, provider: $0) }
                 }
             }
 
             VStack(spacing: 0) {
                 if settings.menuBarStyle.hasCharacters {
                     SwitchRow("number", UIText.t("남은 % 숫자", "Percentages"), isOn: $settings.palNumbers)
-                        .help(UIText.t("메뉴바에서 Claude는 왼쪽, Codex는 오른쪽에 보여요.", "In the menu bar, Claude's on the left, Codex's on the right."))
+                        .help(UIText.t("메뉴바에서 둘이면 양쪽 끝에, 셋이면 저마다 오른쪽에 보여요.", "In the menu bar, on both ends of two, and behind each of three."))
                 } else {
                     SwitchRow("arrow.down.right.and.arrow.up.left", UIText.t("작게 표시", "Compact"), isOn: Binding(
                         get: { settings.menuBarSize == .compact },
@@ -746,7 +767,7 @@ struct SettingsScreen: View {
 
             HStack(spacing: 12) {
                 Text(UIText.t("공식 사용량", "Official usage"))
-                ForEach(Provider.allCases, id: \.self) { provider in
+                ForEach(settings.services, id: \.self) { provider in
                     Button(provider.displayName) { NSWorkspace.shared.open(provider.usageURL) }.buttonStyle(.link)
                 }
                 Spacer()
@@ -760,20 +781,12 @@ struct SettingsScreen: View {
         .onAppear {
             launchAtLogin = SMAppService.mainApp.status == .enabled
             bridgeInstalled = store.bridge.isInstalled
+            antigravityConnected = store.antigravity.isInstalled
         }
     }
 
     @ViewBuilder private var advanced: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(UIText.t("보여줄 서비스", "Services")).font(.system(size: 12))
-                Spacer()
-                Picker("", selection: $settings.displayMode) {
-                    ForEach(DisplayMode.allCases) { Text(UIText.title($0)).tag($0) }
-                }
-                .labelsHidden()
-                .fixedSize()
-            }
             if settings.menuBarStyle.hasCharacters || settings.showHouse || settings.floating {
                 Toggle(isOn: $settings.reduceMotion) {
                     Text(UIText.t("움직임 줄이기", "Reduce motion")).font(.system(size: 12)).frame(maxWidth: .infinity, alignment: .leading)
@@ -816,6 +829,13 @@ struct SettingsScreen: View {
                 } else {
                     Button(UIText.t("Claude 연결", "Connect Claude")) { store.connectClaude() }
                 }
+                if antigravityConnected {
+                    Button(UIText.t("Antigravity 연결 끊기", "Disconnect Antigravity")) {
+                        do { try store.setAntigravity(connected: false); message = nil } catch { message = error.localizedDescription }
+                        antigravityConnected = store.antigravity.isInstalled
+                    }
+                    .buttonStyle(.link)
+                }
                 Button(UIText.t("codex 위치 지정…", "Locate codex…")) { CodexLocator.choose(store: store) }
                     .buttonStyle(.link)
             }
@@ -830,7 +850,7 @@ struct SettingsScreen: View {
                 if let line = UpdateBanner.statusLine(updates.status) {
                     Text(line)
                 }
-                ForEach(Provider.allCases, id: \.self) { provider in
+                ForEach(settings.services, id: \.self) { provider in
                     let state = store.state(for: provider)
                     if let snapshot = state.snapshot {
                         SourceLine(snapshot: snapshot, state: state, now: store.now)
@@ -961,6 +981,37 @@ struct StylePicker: View {
 }
 
 /// One service's animals, side by side.
+/// Which services to show, as buttons to press in and out.
+struct ServicePicker: View {
+    @ObservedObject var settings: AppSettings
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(Provider.allCases, id: \.self) { provider in
+                let shown = settings.services.contains(provider), last = shown && settings.services.count == 1
+                Button { settings.setService(provider, shown: !shown) } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: shown ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 11))
+                            .foregroundStyle(shown ? AnyShapeStyle(Color(nsColor: HouseWords.color(provider))) : AnyShapeStyle(.tertiary))
+                        Text(provider.displayName)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(shown ? .primary : .secondary)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 26)
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(shown ? 0.09 : 0.04)))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(last ? UIText.t("하나는 남아 있어야 해요", "One has to stay")
+                      : shown ? UIText.t("\(provider.displayName) 숨기기", "Hide \(provider.displayName)") : UIText.t("\(provider.displayName) 보이기", "Show \(provider.displayName)"))
+                .accessibilityAddTraits(shown ? .isSelected : [])
+            }
+        }
+    }
+}
+
 struct AnimalPicker: View {
     @ObservedObject var settings: AppSettings
     let provider: Provider
@@ -974,11 +1025,11 @@ struct AnimalPicker: View {
                 Text(provider.displayName).font(.system(size: 12, weight: .medium))
                 Spacer(minLength: 0)
             }
-            .frame(width: 66)
+            .frame(width: settings.services.contains(.antigravity) ? 82 : 66)
             if let look = settings.menuBarStyle.runnerLook {
                 ForEach(RunnerKind.allCases) { kind in
                     PictureButton(title: UIText.title(kind), chosen: settings.runner(for: provider) == kind, small: true) {
-                        if provider == .claude { settings.claudeRunner = kind } else { settings.codexRunner = kind }
+                        settings.setRunner(kind, for: provider)
                     } picture: {
                         Image(nsImage: RunnerImage.make(kind, look: look, provider: provider, mood: mood, stale: false, dark: dark))
                     }
@@ -986,7 +1037,7 @@ struct AnimalPicker: View {
             } else {
                 ForEach(PalKind.allCases) { kind in
                     PictureButton(title: UIText.title(kind), chosen: settings.pal(for: provider) == kind, small: true) {
-                        if provider == .claude { settings.claudePal = kind } else { settings.codexPal = kind }
+                        settings.setPal(kind, for: provider)
                     } picture: {
                         Image(nsImage: PalImage.make(kind, provider: provider, mood: PalMood(session: 78, weekly: 60), stale: false, dark: dark))
                     }
@@ -1147,14 +1198,6 @@ enum UIText {
         return formatter.string(from: date)
     }
 
-    static func title(_ mode: DisplayMode) -> String {
-        switch mode {
-        case .both: return t("둘 다", "Both")
-        case .claude: return "Claude"
-        case .codex: return "Codex"
-        }
-    }
-
     static func title(_ style: MenuBarStyle) -> String {
         switch style {
         case .bars: return t("막대", "Bars")
@@ -1215,6 +1258,9 @@ enum UIText {
         "Starting ChatGPT sign-in…": "ChatGPT 로그인 시작하는 중…",
         "Finish signing in in your browser…": "브라우저에서 로그인을 마쳐 주세요…",
         "Signed in. Loading usage…": "로그인됨. 사용량 불러오는 중…",
+        "Antigravity CLI (agy) has not run on this Mac yet.": "이 Mac에서 Antigravity CLI(agy)를 쓴 적이 없어요.",
+        "Connect to get the limits from the Antigravity CLI while you use it.": "연결하면 Antigravity CLI를 쓸 때 사용량을 받아와요.",
+        "Connected. Use the Antigravity CLI once and its limits appear.": "연결됐어요. Antigravity CLI(agy)를 한 번 쓰면 사용량이 나와요.",
     ]
 
     static func activity(_ level: Int) -> String {

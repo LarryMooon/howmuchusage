@@ -327,7 +327,11 @@ enum Attention {
 /// What the house calls its residents.
 enum HouseWords {
     static func color(_ provider: Provider) -> NSColor {
-        provider == .claude ? NSColor(srgbRed: 1, green: 0.58, blue: 0.25, alpha: 1) : NSColor(srgbRed: 0.31, green: 0.68, blue: 0.95, alpha: 1)
+        switch provider {
+        case .claude: return NSColor(srgbRed: 1, green: 0.58, blue: 0.25, alpha: 1)
+        case .codex: return NSColor(srgbRed: 0.31, green: 0.68, blue: 0.95, alpha: 1)
+        case .antigravity: return NSColor(srgbRed: 0.69, green: 0.55, blue: 1, alpha: 1)
+        }
     }
 
     static var hint: String {

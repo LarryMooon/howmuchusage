@@ -334,7 +334,13 @@ public enum Runners {
         CGColor(srgbRed: CGFloat((rgb >> 16) & 0xFF) / 255, green: CGFloat((rgb >> 8) & 0xFF) / 255, blue: CGFloat(rgb & 0xFF) / 255, alpha: alpha)
     }
 
-    public static func accent(_ provider: Provider) -> UInt32 { provider == .claude ? 0xFF9C52 : 0x5CBCF7 }
+    public static func accent(_ provider: Provider) -> UInt32 {
+        switch provider {
+        case .claude: return 0xFF9C52
+        case .codex: return 0x5CBCF7
+        case .antigravity: return 0xB99BFF
+        }
+    }
 
     public static func ink(darkBar: Bool) -> UInt32 { darkBar ? 0xFFFFFF : 0x16181D }
 

@@ -1435,6 +1435,41 @@ final class CatHouseTests: XCTestCase {
         XCTAssertEqual(house.cats.filter(\.isKitten).count, CatHouse.maxKittens)
     }
 
+    func testThreeFiguresWalkInARowWithRoomForNumbers() {
+        XCTAssertEqual(RunnerPicture.width(count: 2), 82); XCTAssertEqual(PixelPals.pairWidth(count: 2), 80); XCTAssertEqual(PixelPals.pairWidth(count: 1), 38)
+        XCTAssertEqual(RunnerPicture.width(count: 3, spread: 26), 202)
+        XCTAssertEqual(RunnerPicture.width(count: 3), 124, "without numbers three take less than two with them")
+        // Ink only where the figures are, never where the numbers go.
+        var picture = RunnerPicture(look: .line, figures: Provider.allCases.map { .init(provider: $0, kind: .cat, mood: PalMood(session: 60, weekly: 60), pose: .init(move: .walk, step: 2)) })
+        picture.spread = 26
+        let context = CGContext(data: nil, width: 202, height: 30, bitsPerComponent: 8, bytesPerRow: 808, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.translateBy(x: 0, y: 30); context.scaleBy(x: 1, y: -1); context.translateBy(x: 0, y: 4)
+        picture.draw(in: context, darkBar: true)
+        let bytes = context.data!.assumingMemoryBound(to: UInt8.self)
+        for slot in 0..<3 {
+            func ink(_ range: Range<Int>) -> Int { range.reduce(0) { sum, x in sum + (0..<30).filter { bytes[($0 * 202 + x) * 4 + 3] > 20 }.count } }
+            XCTAssertGreaterThan(ink(slot * 68..<slot * 68 + 40), 100); XCTAssertEqual(ink(slot * 68 + 42..<min(202, slot * 68 + 66)), 0)
+        }
+        let pals = PixelPals.pixels(for: [(.fox, PalMood(session: 60, weekly: 60)), (.cat, PalMood(session: 60, weekly: 60)), (.whale, PalMood(session: 60, weekly: 60))], spread: 26)
+        XCTAssertEqual(Set(pals.map(\.slot)), [0, 1, 2])
+        XCTAssertTrue(pals.allSatisfy { (($0.x + 2) / 68) == $0.slot && $0.x + $0.width <= $0.slot * 68 + 41 })
+    }
+
+    func testAntigravityAgesSlowlyAndAssumesAPassedReset() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func shot(_ weekly: Double, _ reset: TimeInterval) -> UsageSnapshot {
+            UsageSnapshot(provider: .antigravity, windows: [.init(kind: .session, usedPercent: 40, resetsAt: now - 7_200, durationMinutes: 300), .init(kind: .weekly, usedPercent: weekly, resetsAt: now + reset)], source: .antigravityStatusline, observedAt: now - 10_000)
+        }
+        let policy = PollPolicy.for(.antigravity)
+        XCTAssertEqual(Freshness.evaluate(observedAt: now - 3_000, now: now, liveWindow: policy.liveWindow, staleAfter: policy.staleAfter), .live)
+        XCTAssertEqual(Freshness.evaluate(observedAt: now - 10_000, now: now, liveWindow: policy.liveWindow, staleAfter: policy.staleAfter), .recent)
+        XCTAssertEqual(PollPolicy.for(.claude).staleAfter, 900)
+        XCTAssertEqual(UsageDisplay.headlineLines(for: shot(30, 90_000), freshness: .recent, now: now).map(\.remainingPercent), [100, 70])
+        // The week is used up: nothing works until it starts again.
+        XCTAssertEqual(UsageDisplay.headlineLines(for: shot(100, 90_000), freshness: .recent, now: now).map(\.isPaused), [true, false])
+        XCTAssertEqual(UsageDisplay.headlineLines(for: shot(100, -60), freshness: .recent, now: now).map(\.remainingPercent), [100, 100])
+    }
+
     func testAFamilyHasOneColorThatCanBeSeen() {
         // White on dark bars, near black on light ones, unless little is left.
         for dark in [true, false] {

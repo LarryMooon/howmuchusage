@@ -7,30 +7,6 @@ enum AppInfo {
     }
 }
 
-enum DisplayMode: String, CaseIterable, Identifiable {
-    case both
-    case claude
-    case codex
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .both: return "Both"
-        case .claude: return "Claude"
-        case .codex: return "Codex"
-        }
-    }
-
-    var providers: [Provider] {
-        switch self {
-        case .both: return [.claude, .codex]
-        case .claude: return [.claude]
-        case .codex: return [.codex]
-        }
-    }
-}
-
 /// How much of the menu bar the item may take.
 enum MenuBarSize: String, CaseIterable, Identifiable {
     /// Full bars when they fit; numbers only when macOS would hide the item.
@@ -85,6 +61,8 @@ enum MenuBarStyle: String, CaseIterable, Identifiable {
 @MainActor
 final class AppSettings: ObservableObject {
     private enum Key {
+        static let services = "services"
+        /// Until 2.8.6: "both", "claude" or "codex".
         static let displayMode = "displayMode"
         static let menuBarSize = "menuBarSize"
         static let menuBarStyle = "menuBarStyle"
@@ -92,6 +70,8 @@ final class AppSettings: ObservableObject {
         static let codexPal = "codexPal"
         static let claudeRunner = "claudeRunner"
         static let codexRunner = "codexRunner"
+        static let antigravityPal = "antigravityPal"
+        static let antigravityRunner = "antigravityRunner"
         static let seenNews = "seenNews"
         static let showHouse = "showHouse"
         static let floating = "floating"
@@ -116,8 +96,14 @@ final class AppSettings: ObservableObject {
 
     private let defaults: UserDefaults
 
-    @Published var displayMode: DisplayMode {
-        didSet { defaults.set(displayMode.rawValue, forKey: Key.displayMode) }
+    /// The services shown, always in the same order and never none.
+    @Published var services: [Provider] {
+        didSet { if services != oldValue { defaults.set(services.map(\.rawValue), forKey: Key.services) } }
+    }
+
+    func setService(_ provider: Provider, shown: Bool) {
+        let chosen = Provider.allCases.filter { $0 == provider ? shown : services.contains($0) }
+        if !chosen.isEmpty { services = chosen }
     }
 
     @Published var menuBarSize: MenuBarSize {
@@ -144,13 +130,33 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(codexRunner.rawValue, forKey: Key.codexRunner) }
     }
 
+    @Published var antigravityPal: PalKind {
+        didSet { defaults.set(antigravityPal.rawValue, forKey: Key.antigravityPal) }
+    }
+
+    @Published var antigravityRunner: RunnerKind {
+        didSet { defaults.set(antigravityRunner.rawValue, forKey: Key.antigravityRunner) }
+    }
+
     func runner(for provider: Provider) -> RunnerKind {
-        provider == .claude ? claudeRunner : codexRunner
+        switch provider {
+        case .claude: return claudeRunner
+        case .codex: return codexRunner
+        case .antigravity: return antigravityRunner
+        }
+    }
+
+    func setRunner(_ kind: RunnerKind, for provider: Provider) {
+        switch provider {
+        case .claude: claudeRunner = kind
+        case .codex: codexRunner = kind
+        case .antigravity: antigravityRunner = kind
+        }
     }
 
     /// Who lives in the house: the services shown.
     var houseKinds: [Provider: RunnerKind] {
-        Dictionary(uniqueKeysWithValues: displayMode.providers.map { ($0, runner(for: $0)) })
+        Dictionary(uniqueKeysWithValues: services.map { ($0, runner(for: $0)) })
     }
 
     /// The cat house at the bottom of the popover.
@@ -217,7 +223,19 @@ final class AppSettings: ObservableObject {
     }
 
     func pal(for provider: Provider) -> PalKind {
-        provider == .claude ? claudePal : codexPal
+        switch provider {
+        case .claude: return claudePal
+        case .codex: return codexPal
+        case .antigravity: return antigravityPal
+        }
+    }
+
+    func setPal(_ kind: PalKind, for provider: Provider) {
+        switch provider {
+        case .claude: claudePal = kind
+        case .codex: codexPal = kind
+        case .antigravity: antigravityPal = kind
+        }
     }
 
     /// The user agreed to let the app read Claude Code's login from Keychain.
@@ -248,13 +266,17 @@ final class AppSettings: ObservableObject {
                 defaults.set(value, forKey: key)
             }
         }
-        displayMode = DisplayMode(rawValue: defaults.string(forKey: Key.displayMode) ?? "") ?? .both
+        let chosen = (defaults.stringArray(forKey: Key.services) ?? []).compactMap(Provider.init(rawValue:))
+        let before = Provider(rawValue: defaults.string(forKey: Key.displayMode) ?? "").map { [$0] } ?? [.claude, .codex]
+        services = chosen.isEmpty ? before : Provider.allCases.filter(chosen.contains)
         menuBarSize = MenuBarSize(rawValue: defaults.string(forKey: Key.menuBarSize) ?? "") ?? .auto
         menuBarStyle = MenuBarStyle(rawValue: defaults.string(forKey: Key.menuBarStyle) ?? "") ?? .bars
         claudePal = PalKind(rawValue: defaults.string(forKey: Key.claudePal) ?? "") ?? .fox
         codexPal = PalKind(rawValue: defaults.string(forKey: Key.codexPal) ?? "") ?? .cat
         claudeRunner = RunnerKind(rawValue: defaults.string(forKey: Key.claudeRunner) ?? "") ?? .cat
         codexRunner = RunnerKind(rawValue: defaults.string(forKey: Key.codexRunner) ?? "") ?? .cat
+        antigravityPal = PalKind(rawValue: defaults.string(forKey: Key.antigravityPal) ?? "") ?? .whale
+        antigravityRunner = RunnerKind(rawValue: defaults.string(forKey: Key.antigravityRunner) ?? "") ?? .cat
         showHouse = defaults.object(forKey: Key.showHouse) as? Bool ?? true
         floating = defaults.bool(forKey: Key.floating)
         floatFolded = defaults.bool(forKey: Key.floatFolded)

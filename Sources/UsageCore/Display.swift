@@ -91,13 +91,14 @@ public enum UsageDisplay {
     public static func line(
         for window: UsageWindow,
         freshness: Freshness,
-        now: Date
+        now: Date,
+        assumesReset: Bool = false
     ) -> DisplayLine {
         let resetPassed = window.isResetPassed(now: now)
         let remaining: Int?
         if resetPassed {
             let sinceReset = window.resetsAt.map { now.timeIntervalSince($0) } ?? .infinity
-            remaining = (freshness != .stale && sinceReset <= resetInferenceGrace) ? 100 : nil
+            remaining = assumesReset || (freshness != .stale && sinceReset <= resetInferenceGrace) ? 100 : nil
         } else {
             remaining = window.remainingPercent
         }
@@ -126,7 +127,10 @@ public enum UsageDisplay {
         freshness: Freshness,
         now: Date
     ) -> [DisplayLine] {
-        if snapshot.provider == .claude, let weekly = snapshot.weekly, weekly.usedPercent >= 100 {
+        // Nobody asks Antigravity's server, so the next value may be days off.
+        // Without use here a passed reset most likely left the limit full.
+        let assumes = snapshot.provider == .antigravity
+        if snapshot.provider == .claude || (assumes && snapshot.weekly?.isResetPassed(now: now) == false), let weekly = snapshot.weekly, weekly.usedPercent >= 100 {
             // A previous week's observation cannot confirm a new session.
             let waiting = weekly.isResetPassed(now: now)
             let session = DisplayLine(
@@ -137,7 +141,7 @@ public enum UsageDisplay {
             let week = line(for: weekly, freshness: waiting ? .stale : freshness, now: now)
             return [session, week]
         }
-        let lines = snapshot.headlineWindows.map { line(for: $0, freshness: freshness, now: now) }
+        let lines = snapshot.headlineWindows.map { line(for: $0, freshness: freshness, now: now, assumesReset: assumes) }
         guard snapshot.hasNoSessionLimit else { return lines }
         return [DisplayLine(
             label: "5h", remainingPercent: 100, isApproximate: false, isResetPassed: false,

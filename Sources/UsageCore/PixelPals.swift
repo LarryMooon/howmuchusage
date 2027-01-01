@@ -170,8 +170,9 @@ public enum PixelPals {
     public static let height = 20
     public static let gap = 4
 
-    public static func pairWidth(count: Int) -> Int {
-        count >= 2 ? width * 2 + gap : width
+    /// `spread` is room behind every pal, for its numbers.
+    public static func pairWidth(count: Int, spread: Int = 0) -> Int {
+        max(1, count) * (width + spread) + max(0, count - 1) * gap
     }
 
     /// One pal in its own 38×20 grid.
@@ -183,9 +184,18 @@ public enum PixelPals {
 
     /// The menu bar row: one pal, or two facing each other, optionally in a scene.
     /// `progress` runs 0...1 through the scene.
-    public static func pixels(for pals: [(kind: PalKind, mood: PalMood)], scene: PalScene? = nil, progress: Double = 0, actor: Int = 0) -> [PalPixel] {
+    public static func pixels(for pals: [(kind: PalKind, mood: PalMood)], scene: PalScene? = nil, progress: Double = 0, actor: Int = 0, spread: Int = 0) -> [PalPixel] {
         guard pals.count >= 2 else {
             return pals.first.map { pixels($0.kind, mood: $0.mood) } ?? []
+        }
+        // Three walk in a row and do not play together.
+        guard pals.count == 2 else {
+            return pals.enumerated().flatMap { slot, pal -> [PalPixel] in
+                let canvas = PalCanvas(originX: slot * (width + gap + spread), originY: pal.mood.moving && pal.mood.odd && pal.kind != .snail ? -1 : 0,
+                                       mirrored: !pal.kind.facesRight, slot: slot)
+                canvas.draw(pal.kind, mood: pal.mood)
+                return canvas.pixels
+            }
         }
         let u = max(0, min(1, progress))
         var shift = 0
@@ -305,7 +315,7 @@ public enum PalPalette {
         case .warning: return 0xF0A020
         case .critical: return 0xE5484D
         case .main, .shade, .empty, .notch, .light:
-            let set = waiting ? waitingSet : provider == .claude ? claudeSet : codexSet
+            let set = waiting ? waitingSet : provider == .claude ? claudeSet : provider == .codex ? codexSet : antigravitySet
             switch ink {
             case .shade: return set.shade
             case .empty: return set.empty
@@ -320,6 +330,7 @@ public enum PalPalette {
     private static let waitingSet: BodySet = (0xAAB1B1, 0x8B9292, 0x5F6565, 0x5F6565, 0xD5D9D9)
     private static let claudeSet: BodySet = (0xFF9C52, 0xE0702F, 0x5A3A2E, 0x80594A, 0xFFE0BD)
     private static let codexSet: BodySet = (0x5CBCF7, 0x2F86D0, 0x26374F, 0x46607F, 0xD9F1FF)
+    private static let antigravitySet: BodySet = (0xB99BFF, 0x8660D6, 0x3A2E58, 0x63538A, 0xE9DEFF)
 }
 
 /// Collects pixels in a pal's grid, mirrored and offset as asked.

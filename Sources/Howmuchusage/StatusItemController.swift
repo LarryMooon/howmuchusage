@@ -474,6 +474,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate, NSViewToolTipOwne
         if let look {
             stage.look = look
             stage.still = reduceMotion
+            stage.spread = store.settings.palNumbers && providers.count > 2 ? PalStatusView.numbersWidth : 0
             stage.update(providers.map { provider in
                 let (mood, stale) = store.palMood(for: provider)
                 return RunnerStage.Actor(provider: provider, kind: store.settings.runner(for: provider), mood: mood, stale: stale, kittens: store.kittens(for: provider))
@@ -485,15 +486,16 @@ final class StatusItemController: NSObject, NSPopoverDelegate, NSViewToolTipOwne
                 return PalAnimator.Pal(provider: provider, kind: store.settings.pal(for: provider), mood: mood, stale: stale)
             })
         }
-        // Optional numbers sit outside the pair: Claude's on the left, Codex's on the right.
-        let showNumbers = store.settings.palNumbers
+        // Optional numbers sit outside a pair, and behind each one of three.
+        let showNumbers = store.settings.palNumbers, spread = showNumbers && providers.count > 2
         palView.numbers = showNumbers ? Dictionary(uniqueKeysWithValues: providers.map { ($0, palNumbers(for: $0)) }) : [:]
-        palView.numbersLeft = showNumbers && providers.contains(.claude)
-        palView.numbersRight = showNumbers && providers.contains(.codex)
+        palView.numbersLeft = showNumbers && !spread && (providers.count > 1 || providers == [.claude])
+        palView.numbersRight = showNumbers && !spread && (providers.count > 1 || providers != [.claude])
         let digits = CGFloat((palView.numbersLeft ? 1 : 0) + (palView.numbersRight ? 1 : 0)) * PalStatusView.numbersWidth
+        palView.spread = spread ? PalStatusView.numbersWidth : 0
         palView.providers = providers
         palView.usesLayers = isFloating || NSScreen.screens.count == 1
-        let figures = look == nil ? CGFloat(PixelPals.pairWidth(count: providers.count)) : RunnerPicture.width(count: providers.count)
+        let figures = look == nil ? CGFloat(PixelPals.pairWidth(count: providers.count, spread: Int(palView.spread))) : RunnerPicture.width(count: providers.count, spread: palView.spread)
         setWidth(figures + 4 + digits)
         drawPals()
         schedulePalTimer()
@@ -520,7 +522,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate, NSViewToolTipOwne
             palView.picture = stage.picture(at: Date())
         } else {
             palView.picture = nil
-            palView.content = pals.content(now: Date())
+            palView.content = pals.content(now: Date(), spread: Int(palView.spread))
         }
     }
 
@@ -995,7 +997,7 @@ final class PalAnimator {
         return changed || scene != nil
     }
 
-    func content(now: Date) -> PalStatusView.Content {
+    func content(now: Date, spread: Int = 0) -> PalStatusView.Content {
         let moods = pals.map { pal -> (kind: PalKind, mood: PalMood) in
             var mood = pal.mood
             mood.frame = still ? 0 : frames[pal.provider, default: 0]
@@ -1005,10 +1007,11 @@ final class PalAnimator {
         let active = still ? nil : scene
         let progress = active.map { now.timeIntervalSince($0.start) / $0.0.duration } ?? 0
         return PalStatusView.Content(
-            pixels: PixelPals.pixels(for: moods, scene: active?.0, progress: progress, actor: actor),
+            pixels: PixelPals.pixels(for: moods, scene: active?.0, progress: progress, actor: actor, spread: spread),
             providers: pals.map(\.provider),
             waiting: pals.map(\.mood.waiting),
-            stale: pals.map(\.stale)
+            stale: pals.map(\.stale),
+            spread: spread
         )
     }
 }
@@ -1020,6 +1023,7 @@ final class PalStatusView: NSView {
         var providers: [Provider] = []
         var waiting: [Bool] = []
         var stale: [Bool] = []
+        var spread = 0
     }
 
     var content = Content() {
@@ -1050,7 +1054,7 @@ final class PalStatusView: NSView {
     /// Holds the layers. It must sit on the status item's button beside this
     /// view: as a subview of this one, macOS draws the whole item blank.
     final class Canvas: NSView {
-        let figures = [CALayer(), CALayer()]
+        let figures = [CALayer(), CALayer(), CALayer()]
 
         override init(frame: NSRect) {
             super.init(frame: frame)
@@ -1120,6 +1124,12 @@ final class PalStatusView: NSView {
     var numbersRight = false {
         didSet { if numbersRight != oldValue { needsDisplay = true } }
     }
+    /// Room behind each of three figures for its numbers; 0 for a pair.
+    var spread: CGFloat = 0 {
+        didSet { if spread != oldValue { numberTexts = [:]; numbersPicture = nil; needsDisplay = true } }
+    }
+    /// From one figure to the next. Pals and runners share it.
+    private var cell: CGFloat { Runners.width + RunnerPicture.gap + spread }
 
     /// Finished frames; the animation cycles through the same few pictures.
     private var frames: [FrameKey: CGImage] = [:]
@@ -1153,6 +1163,7 @@ final class PalStatusView: NSView {
 
     private func provider(at event: NSEvent) -> Provider? {
         guard providers.count > 1 else { return providers.first }
+        if providers.count > 2 { return providers[max(0, min(providers.count - 1, Int((convert(event.locationInWindow, from: nil).x - 2) / cell)))] }
         let numbers = (numbersLeft ? Self.numbersWidth : 0, numbersRight ? Self.numbersWidth : 0)
         let middle = numbers.0 + (bounds.width - numbers.0 - numbers.1) / 2
         return convert(event.locationInWindow, from: nil).x < middle ? providers[0] : providers[1]
@@ -1256,7 +1267,7 @@ final class PalStatusView: NSView {
     private func frame(for content: Content, darkBar: Bool) -> CGImage? {
         let key = FrameKey(content: content, darkBar: darkBar)
         if let cached = frames[key] { return cached }
-        let width = PixelPals.pairWidth(count: 2) + Self.margin * 2
+        let width = PixelPals.pairWidth(count: max(2, content.providers.count), spread: content.spread) + Self.margin * 2
         let height = PixelPals.height + Self.margin * 2
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
@@ -1285,7 +1296,7 @@ final class PalStatusView: NSView {
     /// Text is slow to draw and changes every few minutes, so it is kept as a
     /// picture between frames.
     private func drawNumbersOnce(darkBar: Bool) {
-        guard numbersLeft || numbersRight else { return }
+        guard numbersLeft || numbersRight || spread > 0 else { return }
         let key = NumbersKey(size: bounds.size, scale: scale, left: numbersLeft, right: numbersRight, darkBar: darkBar)
         if numbersPicture?.key != key {
             let image = bitmap(bounds.size) { context in
@@ -1305,10 +1316,10 @@ final class PalStatusView: NSView {
     /// Two small rows like the compact bars: same font, color only when it matters.
     private func drawNumbers(darkBar: Bool) {
         let rowHeight = bounds.height / 2
-        let sides: [(Provider, Bool)] = [(.claude, numbersLeft), (.codex, numbersRight)]
-        for (provider, shown) in sides where shown {
-            let left = provider == .claude
-            let x = left ? 1 : bounds.width - Self.numbersWidth - 1
+        for (slot, provider) in providers.enumerated() {
+            let left = spread == 0 && slot == 0 && numbersLeft
+            guard left || numbersRight || spread > 0 else { continue }
+            let x = spread > 0 ? 2 + CGFloat(slot) * cell + Runners.width + 1 : left ? 1 : bounds.width - Self.numbersWidth - 1
             let texts = styledNumbers(for: provider, left: left, darkBar: darkBar)
             if texts.count == 1 {
                 let height = ceil(texts[0].size().height)
