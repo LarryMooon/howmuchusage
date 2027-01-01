@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 
 extension CatHouse {
-    static let tints: [Provider: UInt32] = [.claude: 0xFF9440, .codex: 0x4FAEF2]
+    static let tints: [Provider: UInt32] = [.claude: 0xFF9440, .codex: 0x4FAEF2, .antigravity: 0xB08CFF]
 
     private static func isNight(_ date: Date, _ calendar: Calendar) -> Bool {
         let hour = calendar.component(.hour, from: date)

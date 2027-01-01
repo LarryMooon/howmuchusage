@@ -253,6 +253,8 @@ def _lines(path, needle):
 def output_tokens(provider, now, window=60, claude=CLAUDE / "projects", codex=CODEX_SESSIONS):
     """Output tokens written in the last `window` seconds."""
     start = now - window
+    if provider == "antigravity":
+        return 0  # its CLI tells its state instead
     if provider == "claude":
         # One count per response, sometimes logged more than once.
         largest = {}
@@ -351,6 +353,7 @@ def write_atomic(path, data):
 class Bridge:
     """Points Claude Code's statusline at this app, which saves `rate_limits`
     and then runs whatever statusline was there before. Off by default."""
+    MARK = "--statusline-bridge"
 
     def __init__(self, support=SUPPORT, settings=CLAUDE / "settings.json"):
         self.support, self.settings = Path(support), Path(settings)
@@ -361,7 +364,7 @@ class Bridge:
         python = Path(sys.executable).with_name("python.exe")
         script = Path(__file__).resolve().parent.parent / "howmuchusage.pyw"
         # Forward slashes and quotes suit both Git Bash and cmd.
-        return f'"{python.as_posix()}" "{script.as_posix()}" --statusline-bridge'
+        return f'"{python.as_posix()}" "{script.as_posix()}" {self.MARK}'
 
     def _read(self):
         try:
@@ -373,7 +376,7 @@ class Bridge:
         except ValueError:
             data = None
         if not isinstance(data, dict):
-            raise ValueError("~/.claude/settings.json is not valid JSON; left untouched.")
+            raise ValueError(f"~/{self.settings.parent.relative_to(HOME).as_posix() if self.settings.is_relative_to(HOME) else self.settings.parent.name}/settings.json is not valid JSON; left untouched.")
         return data
 
     def _write(self, data): write_atomic(self.settings, (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
@@ -384,20 +387,27 @@ class Bridge:
             line = self._read().get("statusLine")
         except (OSError, ValueError):
             return False
-        return isinstance(line, dict) and "--statusline-bridge" in str(line.get("command"))
+        return isinstance(line, dict) and self.MARK in str(line.get("command"))
 
     def install(self):
         settings = self._read()
         if self.settings.exists():
             shutil.copyfile(self.settings, str(self.settings) + ".howmuchusage-backup")
         old = settings.get("statusLine") if isinstance(settings.get("statusLine"), dict) else None
-        if "--statusline-bridge" not in str((old or {}).get("command")):
+        if self.MARK not in str((old or {}).get("command")):
             write_atomic(self.previous, json.dumps({"statusLine": old} if old else {}, ensure_ascii=False).encode("utf-8"))
+        self._prepare()
+        # Installed twice, `old` is this app's; what was there before counts.
+        settings["statusLine"] = self._line(self._before() if self.MARK in str((old or {}).get("command")) else old)
+        self._write(settings)
+
+    def _prepare(self): pass
+
+    def _line(self, old):
         line = {"type": "command", "command": self.command, "padding": (old or {}).get("padding", 0)}
         if old and "refreshInterval" in old:
             line["refreshInterval"] = old["refreshInterval"]
-        settings["statusLine"] = line
-        self._write(settings)
+        return line
 
     def _before(self):
         try:

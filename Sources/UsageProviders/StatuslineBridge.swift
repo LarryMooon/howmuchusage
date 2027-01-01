@@ -10,13 +10,13 @@ import UsageCore
 /// previous statusline command so their terminal looks exactly the same.
 public struct StatuslineBridge: Sendable {
     public enum BridgeError: Error, LocalizedError, Equatable {
-        case unreadableSettings
+        case unreadableSettings(String = "~/.claude/settings.json")
         case notInstalled
 
         public var errorDescription: String? {
             switch self {
-            case .unreadableSettings:
-                return "~/.claude/settings.json is not valid JSON; left untouched."
+            case .unreadableSettings(let file):
+                return "\(file) is not valid JSON; left untouched."
             case .notInstalled:
                 return "The statusline bridge is not installed."
             }
@@ -27,10 +27,23 @@ public struct StatuslineBridge: Sendable {
 
     public let supportDirectory: URL
     public let claudeSettingsFile: URL
+    private let argument: String
+    private let caller: String
+    /// Options of the `statusLine` object: set when the user had no script,
+    /// and carried over from the script the user had.
+    private let alone: [String: Bool]
+    private let kept: [String]
 
     public init(supportDirectory: URL = AppPaths.supportDirectory, claudeSettingsFile: URL = AppPaths.claudeSettingsFile) {
+        self.init(supportDirectory: supportDirectory, claudeSettingsFile: claudeSettingsFile, argument: Self.launchArgument,
+                  caller: "Claude Code rate_limits", alone: [:], kept: ["refreshInterval"])
+    }
+
+    /// The same hook for another CLI with Claude Code's statusline format.
+    init(supportDirectory: URL, claudeSettingsFile: URL, argument: String, caller: String, alone: [String: Bool], kept: [String]) {
         self.supportDirectory = supportDirectory
         self.claudeSettingsFile = claudeSettingsFile
+        self.argument = argument; self.caller = caller; self.alone = alone; self.kept = kept
     }
 
     public var bridgeFile: URL { supportDirectory.appendingPathComponent("claude-statusline.json") }
@@ -67,7 +80,8 @@ public struct StatuslineBridge: Sendable {
         }
 
         let previous = settings["statusLine"] as? [String: Any]
-        let previousCommand = previous?["command"] as? String
+        // A script that was switched off stays off.
+        let previousCommand = previous?["enabled"] as? Bool == false ? nil : previous?["command"] as? String
         if previousCommand != bridgeCommand {
             // Remember what the user had so it keeps rendering and can be restored.
             let record: [String: Any] = previous.map { ["statusLine": $0] } ?? [:]
@@ -76,13 +90,14 @@ public struct StatuslineBridge: Sendable {
             try Data((previousCommand ?? "").utf8).write(to: previousCommandFile, options: .atomic)
         }
 
-        try Data(Self.script(appExecutable: appExecutable, previousCommandFile: previousCommandFile).utf8)
+        try Data(Self.script(appExecutable: appExecutable, previousCommandFile: previousCommandFile, argument: argument, caller: caller).utf8)
             .write(to: scriptFile, options: .atomic)
         try fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptFile.path)
 
         var statusLine: [String: Any] = ["type": "command", "command": bridgeCommand]
         statusLine["padding"] = previous?["padding"] ?? 0
-        if let refresh = previous?["refreshInterval"] { statusLine["refreshInterval"] = refresh }
+        if (previousCommand ?? "").isEmpty { for (key, value) in alone { statusLine[key] = value } }
+        for key in kept { if let value = previous?[key], previousCommand != nil { statusLine[key] = value } }
         settings["statusLine"] = statusLine
         try writeSettings(settings)
     }
@@ -148,30 +163,32 @@ public struct StatuslineBridge: Sendable {
             }
         }
 
+        return runPrevious(input: input) ?? Data((ClaudeStatuslineParser.defaultStatusText(rateLimits: limits) + "\n").utf8)
+    }
+
+    /// What the user's own statusline prints, if there is one.
+    func runPrevious(input: Data) -> Data? {
         let previousCommand = (try? String(contentsOf: previousCommandFile, encoding: .utf8))?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !previousCommand.isEmpty,
-           let result = try? ProcessRunner.runBlocking(
-               URL(fileURLWithPath: "/bin/sh"),
-               arguments: ["-c", previousCommand],
-               stdin: input,
-               timeout: 10
-           ) {
-            return result.stdout
-        }
-        return Data((ClaudeStatuslineParser.defaultStatusText(rateLimits: limits) + "\n").utf8)
+        guard !previousCommand.isEmpty else { return nil }
+        return (try? ProcessRunner.runBlocking(
+            URL(fileURLWithPath: "/bin/sh"),
+            arguments: ["-c", previousCommand],
+            stdin: input,
+            timeout: 10
+        ))?.stdout
     }
 
     // MARK: - Helpers
 
-    static func script(appExecutable: URL, previousCommandFile: URL) -> String {
+    static func script(appExecutable: URL, previousCommandFile: URL, argument: String = launchArgument, caller: String = "Claude Code rate_limits") -> String {
         """
         #!/bin/sh
-        # Installed by Howmuchusage. Saves Claude Code rate_limits for the menu bar
+        # Installed by Howmuchusage. Saves \(caller) for the menu bar
         # app, then runs your previous statusline command. Remove it from the app.
         APP=\(shellQuote(appExecutable.path))
         if [ -x "$APP" ]; then
-          exec "$APP" \(launchArgument)
+          exec "$APP" \(argument)
         fi
         PREVIOUS=\(shellQuote(previousCommandFile.path))
         if [ -s "$PREVIOUS" ]; then
@@ -190,7 +207,7 @@ public struct StatuslineBridge: Sendable {
         guard let data = try? Data(contentsOf: claudeSettingsFile) else { return nil }
         if data.allSatisfy({ $0 == 0x20 || $0 == 0x0A || $0 == 0x0D || $0 == 0x09 }) { return [:] }
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw BridgeError.unreadableSettings
+            throw BridgeError.unreadableSettings((claudeSettingsFile.path as NSString).abbreviatingWithTildeInPath)
         }
         return object
     }

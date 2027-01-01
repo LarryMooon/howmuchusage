@@ -14,7 +14,7 @@ from .catart import CatArt
 from .house import H, W, fnv
 from .runners import GROUND
 
-TINTS = {"claude": 0xFF9440, "codex": 0x4FAEF2}
+TINTS = {"claude": 0xFF9440, "codex": 0x4FAEF2, "antigravity": 0xB08CFF}
 Sprite = namedtuple("Sprite", "id image frame transform alpha")
 
 MOMENTS = {"walk": 24, "run": 20, "leap": 20, "hug": 30, "shake": 10, "scratchEar": 10, "crouch": 10}

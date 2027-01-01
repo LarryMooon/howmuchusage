@@ -1163,4 +1163,112 @@ final class AgentSessionScannerTests: XCTestCase {
     }
 
     func testNothingThereIsNoError() { XCTAssertEqual(scan(), []) }
+
+    // MARK: - Antigravity
+
+    private func agy(_ id: String, gemini5h: Double? = nil, weekly: Double = 0.9, resets: String = "2027-01-08T07:50:32Z", state: String = "idle", extra: [String: Any] = [:], quota more: [String: Any] = [:]) -> Data {
+        var quota: [String: Any] = ["gemini-weekly": ["remaining_fraction": weekly, "reset_time": resets, "reset_in_seconds": Int.random(in: 1...99_999)]]
+        if let gemini5h { quota["gemini-5h"] = ["remaining_fraction": gemini5h, "reset_time": "2027-01-02T03:00:00Z"] }
+        quota.merge(more) { $1 }
+        let root: [String: Any] = ["conversation_id": id, "conversation_title": "SECRET TITLE", "email": "someone@example.com", "transcript_path": "/Users/me/secret.jsonl",
+                                   "workspace": ["current_dir": "/Users/me/work/shop", "project_dir": "/Users/me/work/shop"], "plan_tier": "Pro", "agent_state": state, "quota": quota]
+        return try! JSONSerialization.data(withJSONObject: root.merging(extra) { $1 })
+    }
+
+    private func antigravity() throws -> (AntigravityBridge, URL) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("hmu-agy-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("cli"), withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        return (AntigravityBridge(folder: root.appendingPathComponent("support"), settingsFile: root.appendingPathComponent("cli/settings.json")), root)
+    }
+
+    func testAntigravityLimitsComeFromItsStatusline() throws {
+        let (bridge, root) = try antigravity(), now = Date(timeIntervalSince1970: 1_798_840_000)
+        XCTAssertNil(bridge.latestSnapshot())
+        XCTAssertEqual(bridge.runBridge(input: agy("a", gemini5h: 0.81, weekly: 0.66, quota: ["3p-weekly": ["remaining_fraction": 0.4, "reset_time": "2027-01-06T00:00:00Z"], "3p-5h": ["remaining_fraction": 1.0], "odd": ["remaining_amount": 12], "gemini-session": ["remaining_fraction": 0.1, "disabled": true]]), now: now), Data())
+        let shot = try XCTUnwrap(bridge.latestSnapshot())
+        XCTAssertEqual(shot.session?.remainingPercent, 81)
+        XCTAssertEqual(shot.weekly?.remainingPercent, 66)
+        XCTAssertEqual(shot.weekly?.resetsAt, ISO8601.parse("2027-01-08T07:50:32Z"))
+        XCTAssertEqual(shot.extraWindows.map(\.modelName), ["Claude·GPT"], "only what is used takes a line")
+        XCTAssertEqual(shot.planName, "Pro"); XCTAssertEqual(shot.observedAt, now); XCTAssertFalse(shot.hasNoSessionLimit)
+        // Nothing personal is kept.
+        for file in try XCTUnwrap(FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)).compactMap({ $0 as? URL }) where file.pathExtension == "json" {
+            let text = try String(contentsOf: file, encoding: .utf8)
+            for secret in ["SECRET", "example.com", "/Users/me", "secret.jsonl"] { XCTAssertFalse(text.contains(secret), file.lastPathComponent) }
+        }
+    }
+
+    func testAnIdleAntigravitySessionDoesNotBringOldLimitsBack() throws {
+        let (bridge, _) = try antigravity(), now = Date(timeIntervalSince1970: 1_798_840_000)
+        func left() -> Int? { bridge.latestSnapshot()?.weekly?.remainingPercent }
+        _ = bridge.runBridge(input: agy("idle", weekly: 0.9), now: now)
+        _ = bridge.runBridge(input: agy("busy", weekly: 0.9), now: now + 1)
+        _ = bridge.runBridge(input: agy("busy", weekly: 0.5), now: now + 60)
+        XCTAssertEqual(left(), 50)
+        _ = bridge.runBridge(input: agy("idle", weekly: 0.9), now: now + 90)
+        XCTAssertEqual(left(), 50, "a redraw repeats what it knew")
+        XCTAssertEqual(bridge.latestSnapshot()?.observedAt, now + 60, "and does not make it look fresh")
+        _ = bridge.runBridge(input: agy("idle since before", weekly: 0.8), now: now + 95)
+        XCTAssertEqual(left(), 50, "nor does a session heard for the first time")
+        // An early reset is news, although it goes up.
+        _ = bridge.runBridge(input: agy("busy", weekly: 1), now: now + 120)
+        XCTAssertEqual(left(), 100)
+        // A conversation resumed from last week knows last week's limits.
+        _ = bridge.runBridge(input: agy("old", weekly: 0.2, resets: "2027-01-01T07:50:32Z"), now: now + 130)
+        XCTAssertEqual(left(), 100)
+        XCTAssertEqual(bridge.runBridge(input: Data("nonsense".utf8), now: now), Data())
+        _ = bridge.runBridge(input: agy("new", extra: ["quota": [String: Any]()]), now: now + 140)
+        XCTAssertEqual(left(), 100, "no limits are no news")
+    }
+
+    func testAntigravitySessionsLiveInTheHouse() throws {
+        let (bridge, _) = try antigravity(), now = Date()
+        _ = bridge.runBridge(input: agy("a", state: "tool_use", extra: ["subagents": [["name": "scout", "role": "r", "status": "running"], ["name": "done", "status": "completed"]]]), now: now)
+        _ = bridge.runBridge(input: agy("b", state: "working", extra: ["tool_confirmation_pending": true]), now: now)
+        _ = bridge.runBridge(input: agy("", state: "initializing"), now: now)
+        let sessions = bridge.sessions(now: now)
+        XCTAssertEqual(sessions.map(\.id), ["agy-a", "agy-b"])
+        XCTAssertEqual(sessions.map(\.state), [.working, .waiting])
+        XCTAssertEqual(sessions[0].children.map(\.title), ["scout"]); XCTAssertEqual(sessions[0].project, "shop"); XCTAssertEqual(sessions[0].provider, .antigravity)
+        // It never says goodbye: silence puts it to rest, then it is gone.
+        XCTAssertEqual(bridge.sessions(now: now + 1_000).map(\.state), [.resting, .resting])
+        XCTAssertEqual(bridge.sessions(now: now + 4_000), [])
+    }
+
+    func testAntigravityHookIsPutInAndTakenOutCleanly() throws {
+        let app = URL(fileURLWithPath: "/Applications/Howmuchusage.app/Contents/MacOS/Howmuchusage")
+        func settings(_ bridge: AntigravityBridge) throws -> [String: Any] { try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: bridge.hook.claudeSettingsFile)) as? [String: Any]) }
+        // No settings yet: the built-in line stays.
+        let (fresh, _) = try antigravity()
+        XCTAssertTrue(fresh.isCLIPresent); XCTAssertFalse(fresh.isInstalled)
+        try fresh.hook.install(appExecutable: app)
+        XCTAssertTrue(fresh.isInstalled)
+        XCTAssertEqual((try settings(fresh)["statusLine"] as? [String: Any])?["stack_with_default"] as? Bool, true)
+        XCTAssertTrue(try String(contentsOf: fresh.hook.scriptFile, encoding: .utf8).contains("--antigravity-statusline"))
+        try fresh.hook.uninstall()
+        XCTAssertNil(try settings(fresh)["statusLine"])
+        // A script of the user's own keeps running and comes back.
+        let (own, _) = try antigravity()
+        let before: [String: Any] = ["theme": "dark", "statusLine": ["type": "command", "command": "printf 'mine '; wc -c | tr -d ' '", "padding": 1, "stack_with_default": true] as [String: Any]]
+        try JSONSerialization.data(withJSONObject: before).write(to: own.hook.claudeSettingsFile)
+        try own.hook.install(appExecutable: app)
+        let line = try XCTUnwrap(settings(own)["statusLine"] as? [String: Any])
+        XCTAssertEqual(line["padding"] as? Int, 1); XCTAssertEqual(line["stack_with_default"] as? Bool, true)
+        let input = agy("a")
+        XCTAssertEqual(String(decoding: own.runBridge(input: input), as: UTF8.self), "mine \(input.count)\n")
+        try own.hook.uninstall()
+        XCTAssertTrue(NSDictionary(dictionary: try settings(own)).isEqual(to: before))
+        // One that was switched off does not start running again.
+        let (off, _) = try antigravity()
+        try JSONSerialization.data(withJSONObject: ["statusLine": ["command": "echo no", "enabled": false] as [String: Any]]).write(to: off.hook.claudeSettingsFile)
+        try off.hook.install(appExecutable: app)
+        XCTAssertEqual(off.runBridge(input: input), Data())
+        // Broken settings are left alone.
+        let (broken, _) = try antigravity()
+        try Data("{ nope".utf8).write(to: broken.hook.claudeSettingsFile)
+        XCTAssertThrowsError(try broken.hook.install(appExecutable: app))
+        XCTAssertEqual(try String(contentsOf: broken.hook.claudeSettingsFile, encoding: .utf8), "{ nope")
+    }
+
 }

@@ -13,6 +13,13 @@ enum HowmuchusageMain {
             exit(0)
         }
 
+        // The same inside the Antigravity CLI.
+        if CommandLine.arguments.contains(AntigravityBridge.launchArgument) {
+            let input = FileHandle.standardInput.readDataToEndOfFile()
+            FileHandle.standardOutput.write(AntigravityBridge().runBridge(input: input))
+            exit(0)
+        }
+
         ProcessRunner.ignoreSIGPIPE()
         let app = NSApplication.shared
         let delegate = AppDelegate()

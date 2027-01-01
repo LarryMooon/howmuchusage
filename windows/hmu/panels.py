@@ -2,7 +2,7 @@
 it, and settings behind the gear."""
 import webbrowser
 
-from PySide6.QtCore import QPoint, QPointF, QRectF, Qt
+from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QPen
 from PySide6.QtWidgets import QFileDialog
 
@@ -25,14 +25,15 @@ class SettingsPart:
         s, c, y, w = self.settings, self.colors, 14, self.wide - 2 * m
         self.text(p, t("설정", "Settings"), m, y, 13, "bold", width=w, height=18, align="center")
         self.icon_button(p, "left", m - 4, y, t("뒤로", "Back"), back)
-        y = self.style_picker(p, m, y + 30, w) + 12
+        y = self.service_picker(p, m, y + 30, w) + 12
+        y = self.style_picker(p, m, y, w) + 12
         if s.has_characters:
-            for provider in PROVIDERS:
+            for provider in s.providers:
                 y = self.animal_picker(p, provider, m, y, w) + 6
             y += 6
 
         rows = [("number", t("남은 % 숫자", "Percentages"), s.palNumbers, lambda: s.toggle("palNumbers"),
-                 t("Claude는 왼쪽, Codex는 오른쪽에 보여요.", "Claude's on the left, Codex's on the right."))] if s.has_characters else \
+                 t("둘이면 양쪽 끝에, 셋이면 저마다 오른쪽에 보여요.", "On both ends of two, and behind each of three."))] if s.has_characters else \
             [("compact", t("작게 표시", "Compact"), s.menuBarSize == "compact", lambda: setattr(s, "menuBarSize", "auto" if s.menuBarSize == "compact" else "compact"),
               t("막대 없이 숫자만 보여요.", "Numbers only, without the bars."))]
         house = "floatHouse" if s.floating else "showHouse"
@@ -73,7 +74,7 @@ class SettingsPart:
         y += 10
 
         x = m + self.text(p, t("공식 사용량", "Official usage"), m, y, 11, color=c.secondary, height=18) + 12
-        for provider in PROVIDERS:
+        for provider in s.providers:
             x += self.link(p, NAMES[provider], x, y, 11, lambda provider=provider: webbrowser.open(USAGE_URLS[provider]), 18) + 12
         quit_ = t("종료", "Quit")
         x = m + w - advance(quit_, 11)
@@ -117,17 +118,6 @@ class SettingsPart:
                 self.text(p, detail, x, y + 16, 10, color=c.secondary, height=13)
             self.switch(p, x + w - 26, y + (7 if detail else 1), on, action, title)
             return y + (29 if detail else 16) + 8
-        self.text(p, t("보여줄 서비스", "Services"), x, y, 12, height=22)
-        name = text.MODES[s.displayMode]
-        bw = advance(name, 12) + 30
-        if not self.measuring:
-            p.setPen(Qt.NoPen)
-            p.setBrush(c.ink(0.14 if self.is_over("services") else 0.09))
-            p.drawRoundedRect(QRectF(x + w - bw, y, bw, 22), 6, 6)
-            icon(p, "down", x + w - 12, y + 11, 7, c.secondary, 1.5)
-        self.text(p, name, x + w - bw + 9, y, 12, height=22)
-        self.hit((x + w - bw, y, bw, 22), lambda at=QPoint(round(x + w - bw), round(y + 24)): self._pick_services(at), key="services")
-        y += 32
         if s.has_characters or s.showHouse or s.floating:
             y = row(y, t("움직임 줄이기", "Reduce motion"), s.reduceMotion, lambda: s.toggle("reduceMotion")) + 2
             if not s.reduceMotion:
@@ -145,6 +135,9 @@ class SettingsPart:
         else:
             self.push_button(p, t("Claude 연결", "Connect Claude"), x, y, st.connect_claude)
             y += 28
+        if self.agy_connected:
+            self.link(p, t("Antigravity 연결 끊기", "Disconnect Antigravity"), x, y, 12, self._disconnect_antigravity, 16)
+            y += 24
         self.link(p, t("codex 위치 지정…", "Locate codex…"), x, y, 12, self.locate_codex, 16)
         y = rule(y + 26)
         vw = self.text(p, t(f"버전 {VERSION}", f"Version {VERSION}"), x, y, 10, color=c.secondary, height=14)
@@ -153,23 +146,50 @@ class SettingsPart:
         if st.update_note:
             self.text(p, st.update_note, x, y, 10, color=c.secondary, width=w, height=14, elide=Qt.ElideRight)
             y += 20
-        for provider in PROVIDERS:
+        for provider in s.providers:
             if st.states[provider].snapshot:
                 y = self.source_line(p, provider, x, y, w) + 6
             else:
                 self.text(p, t(f"{NAMES[provider]}: 값 없음", f"{NAMES[provider]}: no value"), x, y, 10, color=c.secondary, height=14)
                 y += 20
-        busy = " · ".join(f"{NAMES[k]} {text.activity(st.levels.get(k, 0))}" for k in PROVIDERS)
+        busy = " · ".join(f"{NAMES[k]} {text.activity(st.levels.get(k, 0))}" for k in ("claude", "codex"))
         self.text(p, t("활동: ", "Activity: ") + busy, x, y, 10, color=c.secondary, height=14)
         return y + 14
 
-    def _pick_services(self, at):
-        menu = self.app.menu()
-        for mode, name in text.MODES.items():
-            a = menu.addAction(name, lambda mode=mode: setattr(self.settings, "displayMode", mode))
-            a.setCheckable(True)
-            a.setChecked(mode == self.settings.displayMode)
-        menu.exec(self.mapToGlobal(at))
+    def _disconnect_antigravity(self):
+        self.note = None
+        try:
+            self.store.set_antigravity(False)
+        except (OSError, ValueError) as e:
+            self.note = str(e)
+        self.agy_connected = self.store.antigravity.installed
+        self.refresh()
+
+    def service_picker(self, p, x, y, w):
+        """Which services to show, as buttons to press in and out."""
+        s, c, each = self.settings, self.colors, (w - 12) / 3
+        for i, provider in enumerate(PROVIDERS):
+            shown, name, left = provider in s.providers, NAMES[provider], x + i * (each + 6)
+            last, key = shown and len(s.providers) == 1, "service " + provider
+            if not self.measuring:
+                p.setPen(Qt.NoPen)
+                p.setBrush(c.ink(0.14 if self.is_over(key) else 0.09 if shown else 0.04))
+                p.drawRoundedRect(QRectF(left, y, each, 26), 7, 7)
+                at = left + (each - advance(name, 11.5) - 17) / 2
+                mark = QRectF(at, y + 7, 12, 12)
+                if shown:
+                    p.setBrush(SERVICE[provider])
+                    p.drawEllipse(mark)
+                    p.setPen(QPen(QColor(255, 255, 255) if not c.dark else QColor(30, 30, 30), 1.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+                    p.drawPolyline([mark.topLeft() + QPointF(3.3, 6.2), mark.topLeft() + QPointF(5.3, 8.2), mark.topLeft() + QPointF(8.8, 4.1)])
+                else:
+                    p.setBrush(Qt.NoBrush)
+                    p.setPen(QPen(c.tertiary, 1.1))
+                    p.drawEllipse(mark.adjusted(0.6, 0.6, -0.6, -0.6))
+                self.text(p, name, at + 17, y, 11.5, "medium", color=c.primary if shown else c.secondary, height=26)
+            tip = t("하나는 남아 있어야 해요", "One has to stay") if last else t(f"{name} 숨기기", f"Hide {name}") if shown else t(f"{name} 보이기", f"Show {name}")
+            self.hit((left, y, each, 26), lambda p=provider, on=not shown: s.show_service(p, on), tip, key=key)
+        return y + 26
 
     def locate_codex(self):
         with self.app.dialog():
@@ -181,7 +201,7 @@ class SettingsPart:
         st, c = self.store.states[provider], self.colors
         s = st.snapshot
         parts = [t("출처: ", "Source: ") + SOURCES[s.source], text.age(s.observed, self.store.now)]
-        if s.source not in ACTIVE:
+        if s.source not in ACTIVE or s.source == "antigravityStatusline":
             parts.append(t("이 PC만", "this PC only"))
         parts += [v for v in (s.plan, s.account) if v]
         self.text(p, " · ".join(parts), x, y, 10, color=c.secondary, width=w, height=14, elide=Qt.ElideMiddle)
@@ -241,7 +261,8 @@ class SettingsPart:
             p.drawEllipse(QRectF(x, y + 14, 6, 6))
         self.text(p, NAMES[provider], x + 11, y, 12, "medium", height=34)
         names, setting = (text.RUNNERS, provider + "Runner") if look else (text.PALS, provider + "Pal")
-        left, each = x + 72, (w - 72 - 18) / 4
+        names_width = 88 if "antigravity" in s.providers else 72
+        left, each = x + names_width, (w - names_width - 18) / 4
         for i, (kind, name) in enumerate(names.items()):
             image = None
             if not self.measuring:
@@ -257,7 +278,7 @@ class UsagePanel(Panel, SettingsPart):
     def __init__(self, parent, app, floating):
         super().__init__(parent, 300 if floating else 360)
         self.app, self.store, self.settings, self.floating = app, app.store, app.settings, floating
-        self.show_settings = self.adjusting = self.more = self.at_login = self.bridged = False
+        self.show_settings = self.adjusting = self.more = self.at_login = self.bridged = self.agy_connected = False
         self.note, self.expanded, self.pictures = None, set(), {}
         self.house = HouseCanvas(self, self.wide, (lambda click: app.floating.drag(click, 5)) if floating else None, 14)
         self.house.seen.connect(self.store.check_sessions)
@@ -266,7 +287,7 @@ class UsagePanel(Panel, SettingsPart):
 
     def open_settings(self):
         self.show_settings, self.adjusting, self.note = True, False, None
-        self.at_login, self.bridged = opens_at_login(), self.store.bridge.installed
+        self.at_login, self.bridged, self.agy_connected = opens_at_login(), self.store.bridge.installed, self.store.antigravity.installed
         self.app.render()
 
     def close_settings(self):
@@ -300,6 +321,21 @@ class UsagePanel(Panel, SettingsPart):
             x -= 20
             self.icon_button(p, name, x, y + 1, tip, action, on)
             x -= 5
+
+        def figure_line():
+            f = self.app.figures
+            if not self.measuring:
+                p.save()
+                p.translate(m - 2, y - 1)
+                f.paint(p, c)
+                p.restore()
+            self.hit((m - 2, y - 1, f.width, 22), tip=t("눌러서 막대 펼치기, 끌어서 옮기기", "Click for the usage bars, drag to move"), press=lambda: self.app.floating.drag(lambda: setattr(s, "floatRows", True)), key="figures")
+            self.icon_button(p, "down", m + f.width + 3, y + 1, t("사용량 막대 펼치기", "Show the usage bars"), lambda: setattr(s, "floatRows", True))
+        # Three take the whole width; the buttons go below.
+        three = self.figures_shown and len(st.visible) > 2
+        if three:
+            figure_line()
+            y += 25
         # From the right.
         if self.floating:
             def adjust():
@@ -320,14 +356,8 @@ class UsagePanel(Panel, SettingsPart):
             header("takeout", t("창으로 꺼내 항상 위에 띄우기 (제목을 끌어도 돼요)", "Take out into a window that stays on top (or drag the title)"), lambda: self.app.take_out())
             header("hourglass" if st.refreshing else "refresh", t("지금 다시 확인 (Ctrl+R). 방금 확인한 서비스는 최소 간격을 기다려요.", "Check now (Ctrl+R). Services checked moments ago wait out their minimum interval."), st.refresh_now)
         if self.figures_shown:
-            f = self.app.figures
-            if not self.measuring:
-                p.save()
-                p.translate(m - 2, y - 1)
-                f.paint(p, c)
-                p.restore()
-            self.hit((m - 2, y - 1, f.width, 22), tip=t("눌러서 막대 펼치기, 끌어서 옮기기", "Click for the usage bars, drag to move"), press=lambda: self.app.floating.drag(lambda: setattr(s, "floatRows", True)), key="figures")
-            self.icon_button(p, "down", m + f.width + 3, y + 1, t("사용량 막대 펼치기", "Show the usage bars"), lambda: setattr(s, "floatRows", True))
+            if not three:
+                figure_line()
             y += 22
         else:
             if self.floating:
@@ -388,7 +418,7 @@ class UsagePanel(Panel, SettingsPart):
         doubled = provider == "claude" and st.double_end is not None and st.double_end > st.now
         models_ = [x for x in state.snapshot.extra if x.kind == "model"] if state.snapshot else []
         # Codex' names are too long for a line; those stay in the details.
-        short = models_ if provider == "claude" else []
+        short = models_ if provider != "codex" else []
         unlimited = t("이 요금제는 5시간 한도가 없고 주간 한도만 있어요", "This plan has no five-hour limit, only a weekly one") if len(lines) < len(every) else None
         top, gap = y, 8
 
@@ -402,7 +432,7 @@ class UsagePanel(Panel, SettingsPart):
                 self.refresh()
             step()
             start = y
-            rows = [(line, None) for line in lines] + [(line_for(x, fresh, st.now), x.name) for x in short]
+            rows = [(line, None) for line in lines] + [(line_for(x, fresh, st.now, provider == "antigravity"), x.name) for x in short]
             tips = []
             for i, (line, model) in enumerate(rows):
                 y += 7 if i else 0
@@ -518,6 +548,9 @@ class UsagePanel(Panel, SettingsPart):
         elif need == "claudeNotConnected": buttons = [(t("Claude 연결", "Connect Claude"), st.connect_claude, True)]
         elif need == "noClaude": buttons = [(t("설치 안내 열기 ↗", "How to install ↗"), st.open_claude_setup, True), retry]
         elif need == "expired": buttons = [(t("Claude Code 열기", "Open Claude Code"), st.open_claude, False), (t("다시 시도", "Retry"), lambda: st.kick("claude"), False)]
+        elif need == "noAgy": buttons = [(t("설치 안내 열기 ↗", "How to install ↗"), lambda: webbrowser.open("https://antigravity.google/docs/cli"), False), (t("다시 시도", "Retry"), st.load_antigravity, False)]
+        elif need == "agyOut": buttons = [(t("Antigravity 연결", "Connect Antigravity"), st.connect_antigravity, True)]
+        elif need == "agyEmpty": return y - 6
         elif need == "apiKey" or st.states["codex"].connection[1] == need and st.states["claude"].connection[1] != need: buttons = [sign_in]
         else: buttons = [claude, retry]
         for label, action, prominent in buttons:

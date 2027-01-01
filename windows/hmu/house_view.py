@@ -28,6 +28,7 @@ class HouseCanvas(QWidget):
         self.house, self.sessions, self.kinds = CatHouse(), [], {}
         self.pointer = self.pointed = self._room = self._room_key = self._tag = None
         self.sprites, self.turn, self.away, self.last = [], 0, False, time.monotonic()
+        self.outdated = False  # sessions came or went while nobody was there
         self.timer = QTimer(self, interval=125 if HouseCanvas.easy else 50, timeout=self._tick)
         self.timer.setTimerType(Qt.PreciseTimer)
         HouseCanvas.every.append(self)
@@ -52,8 +53,11 @@ class HouseCanvas(QWidget):
         first = not self.kinds or (not self.sessions and sessions)
         if first or sessions != self.sessions or kinds != self.kinds:
             self.sessions, self.kinds, changed = sessions, kinds, True
-            # Unseen changes need no entrances.
-            if first or still or not self.timer.isActive():
+            # Unseen changes need no entrances. With nobody there the cats
+            # stand still: whoever left would pile up.
+            if self.away and not first and not still and self.timer.isActive():
+                self.outdated = True
+            elif first or still or not self.timer.isActive():
                 self.house.settle(sessions, kinds, greeting=not still and self.isVisible())
             else:
                 self.house.update(sessions, kinds)
@@ -86,6 +90,9 @@ class HouseCanvas(QWidget):
         if self.away:
             self.last = now
             return
+        if self.outdated:
+            self.outdated = False
+            self.house.settle(self.sessions, self.kinds, greeting=True)
         # Sleepers breathe slowly; every other frame will do.
         if self.house.quiet and self.pointer is None and self.turn % 2:
             return

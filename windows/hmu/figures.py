@@ -22,7 +22,7 @@ class Figures(QObject):
         super().__init__()
         self.store, self.settings = store, store.settings
         self.stage, self.pals = stage.Stage(time.time()), pals.Animator(time.time())
-        self.width, self.providers, self.numbers, self.blocks = 60, [], {}, []
+        self.width, self.providers, self.numbers, self.blocks, self.spread = 60, [], {}, [], 0
         self.compact = self.still = self.easy = self.on = False
         self.picture = self.content = None
         self._kept, self._pals = {}, {}
@@ -44,17 +44,18 @@ class Figures(QObject):
             return self.moved.emit()
         self.blocks = []
         moods = [(p, *st.mood(p)) for p in self.providers]
+        # Numbers sit outside a pair, and behind each one of three.
+        self.spread = NUMBERS if se.palNumbers and len(moods) > 2 else 0
         if look:
-            self.stage.look, self.stage.still = look, still
+            self.stage.look, self.stage.still, self.stage.spread = look, still, self.spread
             self.stage.update([stage.Actor(p, se.runner(p), m, stale, st.kittens(p)) for p, m, stale in moods], now)
-            figures = stage.row_width(len(moods))
+            figures = stage.row_width(len(moods), self.spread)
         else:
             self.pals.still = still
             self.pals.update([(p, se.pal(p), m, stale) for p, m, stale in moods], now)
-            figures = pals.pair_width(len(moods))
-        # The numbers sit outside the pair: Claude's left, Codex's right.
+            figures = pals.pair_width(len(moods), self.spread)
         self.numbers = {p: self._numbers(p) for p in self.providers} if se.palNumbers else {}
-        self.width = figures + 4 + NUMBERS * len(self.numbers)
+        self.width = figures + 4 + (0 if self.spread else NUMBERS * len(self.numbers))
         self._show()
         self._schedule()
 
@@ -99,7 +100,7 @@ class Figures(QObject):
     def _show(self):
         now = time.time()
         picture = self.stage.picture(now) if self.settings.runner_look else None
-        content = None if picture else self.pals.content(now)
+        content = None if picture else self.pals.content(now, self.spread)
         # Equal pictures are not drawn again.
         if (picture, content) != (self.picture, self.content):
             self.picture, self.content = picture, content
@@ -119,9 +120,23 @@ class Figures(QObject):
     def provider_at(self, x):
         if not self.providers:
             return None
-        left = NUMBERS if "claude" in self.numbers else 0
-        right = NUMBERS if "codex" in self.numbers else 0
+        if len(self.providers) > 2:
+            return self.providers[max(0, min(len(self.providers) - 1, int((x - 2) // self.cell)))]
+        left, right = (NUMBERS if side else 0 for side in self.sides)
         return self.providers[0 if len(self.providers) < 2 or x < left + (self.width - left - right) / 2 else 1]
+
+    @property
+    def cell(self):
+        """From one figure to the next. Pals and runners share it."""
+        return stage.WIDTH + stage.GAP + self.spread
+
+    @property
+    def sides(self):
+        """Whether numbers stand left and right of one or two figures."""
+        if not self.numbers or self.spread:
+            return False, False
+        alone = len(self.providers) == 1
+        return not alone or self.providers[0] == "claude", not alone or self.providers[0] != "claude"
 
     # Drawing, into `width` × HEIGHT
 
@@ -134,7 +149,7 @@ class Figures(QObject):
                 x += 13 + (22 if self.compact else 84) + 5
             return
         self._draw_numbers(p, colors)
-        x = 2 + (NUMBERS if "claude" in self.numbers else 0)
+        x = 2 + (NUMBERS if self.sides[0] else 0)
         k = abs(p.combinedTransform().m11()) * p.device().devicePixelRatioF()
         if self.picture:
             pic = self.picture
@@ -154,7 +169,7 @@ class Figures(QObject):
             key = (self.content, colors.dark)
             image = self._pals.get(key)
             if image is None:
-                w, h = pals.pair_width(2) + MARGIN * 2, pals.HEIGHT + MARGIN * 2
+                w, h = self._pals_width() + MARGIN * 2, pals.HEIGHT + MARGIN * 2
 
                 def draw(c):
                     c.p.setRenderHint(QPainter.Antialiasing, False)
@@ -165,7 +180,9 @@ class Figures(QObject):
                 if len(self._pals) >= 64:
                     self._pals.clear()
                 self._pals[key] = image
-            p.drawImage(QRectF(x - MARGIN, (HEIGHT - pals.HEIGHT) / 2 - MARGIN, pals.pair_width(2) + MARGIN * 2, pals.HEIGHT + MARGIN * 2), image)
+            p.drawImage(QRectF(x - MARGIN, (HEIGHT - pals.HEIGHT) / 2 - MARGIN, self._pals_width() + MARGIN * 2, pals.HEIGHT + MARGIN * 2), image)
+
+    def _pals_width(self): return pals.pair_width(max(2, len(self.providers)), self.spread)
 
     def _text(self, p, s, x, cy, width, size, weight, color, align="left"):
         f, m = font(size, weight)
@@ -180,9 +197,9 @@ class Figures(QObject):
         return colors.ink(0.6) if level == "stale" else QColor(alarm(colors.dark)) if alarm else colors.level(level)
 
     def _draw_numbers(self, p, colors):
-        for provider, rows in self.numbers.items():
-            left = provider == "claude"
-            x, align = (1, "right") if left else (self.width - NUMBERS - 1, "left")
+        for slot, (provider, rows) in enumerate(self.numbers.items()):
+            left = slot == 0 and self.sides[0]
+            x, align = (2 + slot * self.cell + stage.WIDTH + 1, "left") if self.spread else (1, "right") if left else (self.width - NUMBERS - 1, "left")
             for i, (s, level) in enumerate(rows):
                 color = colors.primary if level == "good" else self._color(colors, level)
                 only = len(rows) == 1

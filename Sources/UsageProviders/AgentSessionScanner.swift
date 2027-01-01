@@ -16,21 +16,22 @@ public final class AgentSessionScanner: @unchecked Sendable {
     /// A finished Codex session naps in the house this long.
     static let lingering: TimeInterval = 3_600
 
+    private let antigravity: AntigravityBridge?
     private let isAlive: (Int32) -> Bool
     private let lock = NSLock()
     private var codexHeads: [String: CodexHead] = [:]
 
     public convenience init() {
-        self.init(claudeHome: BinaryLocator.home.appendingPathComponent(".claude", isDirectory: true), codexSessions: AppPaths.codexSessionsDirectory)
+        self.init(claudeHome: BinaryLocator.home.appendingPathComponent(".claude", isDirectory: true), codexSessions: AppPaths.codexSessionsDirectory, antigravity: AntigravityBridge())
     }
 
-    init(claudeHome: URL, codexSessions: URL, isAlive: @escaping (Int32) -> Bool = { kill($0, 0) == 0 || errno == EPERM }) {
-        self.claudeHome = claudeHome; self.codexSessions = codexSessions; self.isAlive = isAlive
+    init(claudeHome: URL, codexSessions: URL, antigravity: AntigravityBridge? = nil, isAlive: @escaping (Int32) -> Bool = { kill($0, 0) == 0 || errno == EPERM }) {
+        self.claudeHome = claudeHome; self.codexSessions = codexSessions; self.antigravity = antigravity; self.isAlive = isAlive
     }
 
     public func scan(now: Date = Date()) -> [AgentSession] {
         lock.lock(); defer { lock.unlock() }
-        return claude(now: now) + codex(now: now)
+        return claude(now: now) + codex(now: now) + (antigravity?.sessions(now: now) ?? [])
     }
 
     // MARK: Claude Code: one status file per running process

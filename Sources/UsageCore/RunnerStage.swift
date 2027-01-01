@@ -74,11 +74,18 @@ public struct RunnerPicture: Hashable, Sendable {
 
     public static let gap: CGFloat = 2
 
-    public static func width(count: Int) -> CGFloat {
-        CGFloat(max(1, count)) * Runners.width + CGFloat(max(0, count - 1)) * gap
+    /// Room kept free behind every figure, for its numbers.
+    public var spread: CGFloat = 0
+
+    public static func width(count: Int, spread: CGFloat = 0) -> CGFloat {
+        CGFloat(max(1, count)) * (Runners.width + spread) + CGFloat(max(0, count - 1)) * gap
     }
 
-    public var width: CGFloat { Self.width(count: figures.count) }
+    public var width: CGFloat { Self.width(count: figures.count, spread: spread) }
+
+    private func left(_ slot: Int) -> CGFloat { CGFloat(slot) * (Runners.width + Self.gap + spread) }
+    /// A pair faces each other; three walk in a row.
+    private func isMirrored(_ slot: Int) -> Bool { figures.count == 2 && slot == 1 }
 
     /// One figure without a scene, still in its place in the row. The two move
     /// at different speeds; kept apart, a few dozen pictures cover every pair.
@@ -136,25 +143,24 @@ public struct RunnerPicture: Hashable, Sendable {
             default: break
             }
 
-            let left = slot == 0 ? 0 : Runners.width + Self.gap
+            let left = left(slot), mirrored = isMirrored(slot)
             context.saveGState()
             context.translateBy(x: left, y: 0)
-            if slot == 1 { context.translateBy(x: Runners.width, y: 0); context.scaleBy(x: -1, y: 1) }
+            if mirrored { context.translateBy(x: Runners.width, y: 0); context.scaleBy(x: -1, y: 1) }
             if figure.stale { context.setAlpha(0.6) }
             Runners.drawGround(figure.provider, mood: figure.mood, darkBar: darkBar, in: context)
             context.restoreGState()
 
             context.saveGState()
-            context.translateBy(x: slot == 0 ? shift.x : Runners.width + Self.gap - shift.x, y: shift.y)
-            // The pair faces each other.
-            if slot == 1 { context.translateBy(x: Runners.width, y: 0); context.scaleBy(x: -1, y: 1) }
+            context.translateBy(x: mirrored ? left - shift.x : left + shift.x, y: shift.y)
+            if mirrored { context.translateBy(x: Runners.width, y: 0); context.scaleBy(x: -1, y: 1) }
             if turn != 0 {
                 context.translateBy(x: 19, y: 13); context.rotate(by: turn); context.translateBy(x: -19, y: -13)
             }
             if figure.stale { context.setAlpha(0.6) }
             Runners.draw(.init(kind: figure.kind, look: look, provider: figure.provider, darkBar: darkBar), mood: figure.mood,
                          pose: figure.pose, earTwitch: figure.earTwitch, costume: costume, in: context)
-            if figure.kittens > 0 { drawKittens(figure, darkBar: darkBar, mirrored: slot == 1, in: context) }
+            if figure.kittens > 0 { drawKittens(figure, darkBar: darkBar, mirrored: mirrored, in: context) }
             let head = Runners.skeleton(figure.pose).head
             if figure.mood.unlimited && !figure.mood.sleeping && figure.kittens == 0 {
                 Props.infinity(CGPoint(x: 9, y: 4 + (float % 2 == 0 ? 0 : 0.6)), in: context)
@@ -171,8 +177,8 @@ public struct RunnerPicture: Hashable, Sendable {
             }
             context.restoreGState()
             // Letters are never mirrored.
-            if figure.mood.sleeping { Props.snore(CGPoint(x: left + (slot == 0 ? 30 : 7), y: 7), float, ink, in: context) }
-            if figure.mood.waiting { Props.question(CGPoint(x: left + (slot == 0 ? 10 : 30), y: 3), ink, in: context) }
+            if figure.mood.sleeping { Props.snore(CGPoint(x: left + (mirrored ? 7 : 30), y: 7), float, ink, in: context) }
+            if figure.mood.waiting { Props.question(CGPoint(x: left + (mirrored ? 30 : 10), y: 3), ink, in: context) }
         }
         props(u, time: time, near: near, in: context)
     }
@@ -211,7 +217,7 @@ public struct RunnerPicture: Hashable, Sendable {
         let text = "+\(figure.kittens - shown)" as CFString, font = CTFontCreateUIFontForLanguage(.emphasizedSystem, 6.2, nil)!
         let line = CTLineCreateWithAttributedString(CFAttributedStringCreate(nil, text, [kCTFontAttributeName: font, kCTForegroundColorAttributeName: Runners.color(0xFFFFFF)] as CFDictionary))
         let width = CTLineGetTypographicBounds(line, nil, nil, nil), box = CGRect(x: 0.4, y: 0, width: width + 4.4, height: 7.6)
-        context.setFillColor(Runners.color(figure.provider == .claude ? 0xF07A22 : 0x2F8FD8))
+        context.setFillColor(Runners.color(figure.provider == .claude ? 0xF07A22 : figure.provider == .codex ? 0x2F8FD8 : 0x7C5AD6))
         context.addPath(CGPath(roundedRect: box, cornerWidth: 3.8, cornerHeight: 3.8, transform: nil)); context.fillPath()
         context.saveGState()
         // Digits read left to right on both sides, and Core Text counts up.
@@ -221,7 +227,7 @@ public struct RunnerPicture: Hashable, Sendable {
     }
 
     private func props(_ u: CGFloat, time: CGFloat, near: CGFloat, in context: CGContext) {
-        let middle = width / 2, home = actor == 0 ? CGFloat(19) : Runners.width + Self.gap + 21
+        let middle = width / 2, home = left(actor) + (isMirrored(actor) ? 21 : 19)
         switch scene {
         case .boop? where near >= 1:
             Props.heart(CGPoint(x: middle, y: 3.4 + sin(time * 5) * 0.5), 2.2, alpha: 1, in: context)
@@ -407,6 +413,7 @@ public struct RunnerStage {
     public var look: RunnerLook = .silhouette
     /// Reduce Motion: hold still, no scenes.
     public var still = false
+    public var spread: CGFloat = 0
     public private(set) var actors: [Actor] = []
     public private(set) var scene: (kind: RunnerScene, start: Date, actor: Int)?
     private var nextScene: Date
@@ -471,6 +478,7 @@ public struct RunnerStage {
     public func picture(at now: Date, calendar: Calendar = .current) -> RunnerPicture {
         let clock = still ? 0 : Int((now.timeIntervalSinceReferenceDate / Self.tick).rounded(.down))
         var picture = RunnerPicture(look: look, costume: RunnerCostume.current(at: now, calendar: calendar))
+        picture.spread = spread
         picture.figures = actors.enumerated().map { index, actor in
             var mood = actor.mood
             let clock = clock + index * 5

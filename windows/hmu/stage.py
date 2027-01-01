@@ -34,7 +34,7 @@ class Figure:
     kittens: int = 0
 
 
-def row_width(count): return max(1, count) * WIDTH + max(0, count - 1) * GAP
+def row_width(count, spread=0): return max(1, count) * (WIDTH + spread) + max(0, count - 1) * GAP
 
 
 @dataclass(frozen=True)
@@ -48,9 +48,16 @@ class Picture:
     costume: str = "none"
     float: int = 0
     only: int = None
+    spread: float = 0  # room behind every figure, for its numbers
 
     @property
-    def width(self): return row_width(len(self.figures))
+    def width(self): return row_width(len(self.figures), self.spread)
+
+    def left(self, slot): return slot * (WIDTH + GAP + self.spread)
+
+    def mirrored(self, slot):
+        """A pair faces each other; three walk in a row."""
+        return len(self.figures) == 2 and slot == 1
 
     def alone(self, slot):
         """One figure, still in its place: a few dozen pictures cover every pair."""
@@ -101,10 +108,10 @@ class Picture:
                 f, sy = replace(f, **pose("sit", 4)), -2.6 * max(0, min(1, (u - 0.28) / 0.18 if u < 0.6 else (0.9 - u) / 0.18))
                 turn = sin(time * 6) * 0.1 if sy < -0.2 else 0
 
-            left = slot * (WIDTH + GAP)
+            left, mirrored = self.left(slot), self.mirrored(slot)
             c.save()
             c.translate(left, 0)
-            if slot == 1:
+            if mirrored:
                 c.translate(WIDTH, 0)
                 c.scale(-1, 1)
             if f.stale:
@@ -113,9 +120,8 @@ class Picture:
             c.restore()
 
             c.save()
-            c.translate(sx if slot == 0 else left - sx, sy)
-            # The pair faces each other.
-            if slot == 1:
+            c.translate(left - sx if mirrored else left + sx, sy)
+            if mirrored:
                 c.translate(WIDTH, 0)
                 c.scale(-1, 1)
             if turn:
@@ -128,7 +134,7 @@ class Picture:
                 c.begin_layer()  # the gap around the young must not cut what is below
             runners.draw(c, f.kind, self.look, f.provider, dark, f.mood, f.move, f.step, f.twitch, self.costume)
             if f.kittens:
-                self._kittens(c, f, dark, slot == 1)
+                self._kittens(c, f, dark, mirrored)
                 c.end_layer()
             head = runners.skeleton(f.move, f.step).head
             if f.mood.unlimited and not f.mood.sleeping and not f.kittens:
@@ -144,9 +150,9 @@ class Picture:
             c.restore()
             # Letters are never mirrored.
             if f.mood.sleeping:
-                props.snores(c, (left + (30 if slot == 0 else 7), 7), self.float, ink)
+                props.snores(c, (left + (7 if mirrored else 30), 7), self.float, ink)
             if f.mood.waiting:
-                props.question(c, (left + (10 if slot == 0 else 30), 3), ink)
+                props.question(c, (left + (30 if mirrored else 10), 3), ink)
         if scene:
             self._props(c, u, time, near)
 
@@ -191,7 +197,7 @@ class Picture:
 
     def _props(self, c, u, time, near):
         scene, middle = self.scene, self.width / 2
-        home = 19 if self.actor == 0 else WIDTH + GAP + 21
+        home = self.left(self.actor) + (21 if self.mirrored(self.actor) else 19)
         if scene == "boop" and near >= 1:
             props.heart(c, (middle, 3.4 + sin(time * 5) * 0.5), 2.2, 1)
         elif scene == "ball":
@@ -235,7 +241,7 @@ def badge(c, text, provider, mirrored):
     font.setWeight(QFont.DemiBold)
     font.setHintingPreference(QFont.PreferNoHinting)
     width = QFontMetricsF(font).horizontalAdvance(text) / 10
-    c.fill_color(color(0xF07A22 if provider == "claude" else 0x2F8FD8))
+    c.fill_color(color({"claude": 0xF07A22, "codex": 0x2F8FD8, "antigravity": 0x7C5AD6}[provider]))
     c.add(rounded(0.4, 0, width + 4.4, 7.6, 3.8))
     c.fill()
     c.save()
@@ -261,7 +267,7 @@ class Stage:
 
     def __init__(self, now, random=_random.uniform):
         self.look, self.still, self.actors, self.scene = "silhouette", False, [], None
-        self.random, self.deck = random, []
+        self.random, self.deck, self.spread = random, [], 0
         self.next_scene = now + random(20, 40)
 
     @property
@@ -335,7 +341,7 @@ class Stage:
             twitch = not self.still and not m.sleeping and (clock // 2 + 7) % 61 == 0
             figures.append(Figure(a.provider, a.kind, replace(m, blinking=blink, frame=0, activity=0), *move, twitch, a.stale, 0 if m.waiting else a.kittens))
         out = Picture(self.look, tuple(figures), costume=costume_at(datetime.fromtimestamp(now)),
-                      float=(base // 8) % 6 if any(a.mood.unlimited or a.mood.sleeping for a in self.actors) else 0)
+                      float=(base // 8) % 6 if any(a.mood.unlimited or a.mood.sleeping for a in self.actors) else 0, spread=self.spread)
         if self.scene and not self.still:
             out = replace(out, scene=self.scene[0], tick=max(0, floor((now - self.scene[1]) / TICK)), actor=self.scene[2])
         return out

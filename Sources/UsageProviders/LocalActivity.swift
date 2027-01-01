@@ -27,6 +27,8 @@ public struct LocalActivityMeter: Sendable {
         switch provider {
         case .codex: return codexTokens(since: start, now: now)
         case .claude: return claudeTokens(since: start, now: now)
+        // Its CLI tells its state instead (see AntigravityBridge).
+        case .antigravity: return 0
         }
     }
 

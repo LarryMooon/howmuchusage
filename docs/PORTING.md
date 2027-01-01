@@ -1,6 +1,6 @@
 # 다른 운영체제로 옮기기
 
-Howmuchusage를 윈도우 같은 다른 곳으로 옮기는 사람을 위한 안내서다. 기준은 2.8.6.
+Howmuchusage를 윈도우 같은 다른 곳으로 옮기는 사람을 위한 안내서다. 기준은 2.9.0.
 코드를 한 줄씩 옮기지 말고 **그림은 꾸러미에서 가져오고, 규칙만 옮기는 것**을 권한다. 그러면 새 버전이 나와도 꾸러미만 바꾸면 된다.
 
 ## 포팅 꾸러미
@@ -72,6 +72,12 @@ Howmuchusage를 윈도우 같은 다른 곳으로 옮기는 사람을 위한 안
 - `codex app-server -c features.plugins=false`를 켜 두고 한 줄에 JSON 하나씩 주고받는다. 플러그인을 끄지 않으면 켤 때마다 `~/.codex/.tmp`에 빈 폴더가 쌓인다.
 - 순서: `initialize` 요청 → `initialized` 알림 → `account/rateLimits/read` 요청. 결과의 `rateLimitsByLimitId.codex`(없으면 `rateLimits`)에 `primary`, `secondary`가 있고, 각각 `usedPercent`, `windowDurationMins`(300이면 5시간, 10080이면 주간), `resetsAt`(초).
 - 바뀌면 `account/rateLimits/updated` 알림이 온다. 빠진 칸은 이전 값을 유지한다.
+### Antigravity 사용량과 세션
+
+- `agy`가 상태를 바꿀 때마다 상태줄 명령에 JSON을 넘겨준다. `quota`의 `gemini-5h`, `gemini-weekly`, `3p-5h`, `3p-weekly`에서 `remaining_fraction`과 `reset_time`만 쓴다. 기준: `windows/hmu/antigravity.py`.
+- 쉬는 세션은 옛 값을 되풀이한다. 그 세션이 전과 다른 값을 말할 때만 새 값으로 본다.
+- `agy usage`를 주기적으로 부르지 않는다(구글 포럼 답변상 제재 위험).
+
 - 윈도우에서 `codex`를 어떻게 찾고 켜는지는 확인하지 못했다.
 
 ### Claude 사용량을 묻는 간격

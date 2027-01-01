@@ -48,15 +48,22 @@ public struct PollPolicy: Equatable, Sendable {
     /// each refusal costs five minutes. Every minute was too often.
     public static let claude = PollPolicy(active: 180, base: 240, idle: 300, minimumSpacing: 45)
 
+    /// Only a small file is read, and its changes are watched for. What it says
+    /// stays true while nobody uses the plan, so it ages slowly.
+    public static let antigravity = PollPolicy(active: 600, base: 3_540, idle: 3_540, minimumSpacing: 1)
+
     public static func `for`(_ provider: Provider) -> PollPolicy {
         switch provider {
         case .claude: return .claude
         case .codex: return .codex
+        case .antigravity: return .antigravity
         }
     }
 
     /// A value observed within this age counts as live: polling is healthy.
     public var liveWindow: TimeInterval { idle + 60 }
+    /// Older than this it is not to be trusted.
+    public var staleAfter: TimeInterval { self == .antigravity ? 43_200 : Freshness.staleAfter }
 
     public func nextDelay(for state: PollState, now: Date) -> TimeInterval {
         var delay: TimeInterval

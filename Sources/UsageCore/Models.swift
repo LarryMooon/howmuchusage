@@ -3,11 +3,13 @@ import Foundation
 public enum Provider: String, Codable, CaseIterable, Hashable, Sendable {
     case claude
     case codex
+    case antigravity
 
     public var displayName: String {
         switch self {
         case .claude: return "Claude"
         case .codex: return "Codex"
+        case .antigravity: return "Antigravity"
         }
     }
 
@@ -16,6 +18,7 @@ public enum Provider: String, Codable, CaseIterable, Hashable, Sendable {
         switch self {
         case .claude: return "CL"
         case .codex: return "CX"
+        case .antigravity: return "AG"
         }
     }
 
@@ -24,6 +27,8 @@ public enum Provider: String, Codable, CaseIterable, Hashable, Sendable {
         switch self {
         case .claude: return URL(string: "https://claude.ai/settings/usage")!
         case .codex: return URL(string: "https://chatgpt.com/codex/settings/usage")!
+        // There is no web page for it; this says where to look.
+        case .antigravity: return URL(string: "https://antigravity.google/docs/plans#check-your-usage-and-quota")!
         }
     }
 }
@@ -123,6 +128,7 @@ public enum SourceKind: String, Codable, Hashable, Sendable {
     case claudeOAuth
     case claudeStatusline
     case claudeWeeklyCache
+    case antigravityStatusline
 
     public var displayName: String {
         switch self {
@@ -131,6 +137,7 @@ public enum SourceKind: String, Codable, Hashable, Sendable {
         case .claudeOAuth: return "account usage API"
         case .claudeStatusline: return "Claude Code statusline"
         case .claudeWeeklyCache: return "Cached weekly limit"
+        case .antigravityStatusline: return "Antigravity CLI statusline"
         }
     }
 
@@ -138,7 +145,9 @@ public enum SourceKind: String, Codable, Hashable, Sendable {
     /// Passive sources only change when a tool runs on this Mac.
     public var isActiveAccountQuery: Bool {
         switch self {
-        case .codexAppServer, .claudeOAuth: return true
+        // Passive too, but it carries every limit, and the bridge lets only
+        // news from the server through: lower values are real here.
+        case .codexAppServer, .claudeOAuth, .antigravityStatusline: return true
         case .codexSessionLog, .claudeStatusline, .claudeWeeklyCache: return false
         }
     }
@@ -184,7 +193,7 @@ public struct UsageSnapshot: Codable, Equatable, Sendable {
         self.observedAt = observedAt
         self.notes = notes
         self.credits = credits
-        if source.isActiveAccountQuery { sessionLimitAbsent = weekly != nil && session == nil }
+        if source.isActiveAccountQuery, provider != .antigravity { sessionLimitAbsent = weekly != nil && session == nil }
     }
 
     /// The plan has no five-hour limit, only a weekly one (Claude Ultra,
