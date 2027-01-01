@@ -1,0 +1,61 @@
+name: Windows
+
+on:
+  pull_request:
+    paths: ["windows/**", "Downloads/*windows.zip", ".github/workflows/windows.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [house, rules, windows, update, shots]
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: windows
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --disable-pip-version-check -q PySide6-Essentials
+
+      - name: Tests
+        if: matrix.part != 'shots'
+        run: python -X utf8 tests/test_${{ matrix.part }}.py
+
+      - name: The published zip is this code and starts
+        if: matrix.part == 'update'
+        run: |
+          python release.py
+          if ($LASTEXITCODE) { exit 1 }
+          git diff --exit-code -- latest.json
+          if ($LASTEXITCODE) { exit 1 }
+          $manifest = Get-Content latest.json | ConvertFrom-Json
+          Expand-Archive "../Downloads/$($manifest.zip)" "$env:RUNNER_TEMP/app"
+          python "$env:RUNNER_TEMP/app/howmuchusage.pyw" --check
+
+      - name: Pictures
+        if: matrix.part == 'shots'
+        run: |
+          python -X utf8 tests/shots.py "$env:RUNNER_TEMP/shots/en"
+          if ($LASTEXITCODE) { exit 1 }
+          python -X utf8 tests/shots.py "$env:RUNNER_TEMP/shots/ko" ko
+      - uses: actions/upload-artifact@v4
+        if: matrix.part == 'shots' && always()
+        with:
+          name: windows-pictures
+          path: ${{ runner.temp }}/shots

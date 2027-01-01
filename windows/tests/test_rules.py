@@ -298,14 +298,17 @@ def test_antigravity_hook():
 
 def test_antigravity_command():
     """As agy runs it: `cmd /c` and the command, limits on stdin."""
+    import os
     from hmu.antigravity import Antigravity
     with tempfile.TemporaryDirectory(prefix="with space ") as folder:
-        a = Antigravity(Path(folder) / "app", Path(folder) / "settings.json")
+        support = Path(folder) / "Howmuchusage" / "antigravity"
+        a = Antigravity(support, Path(folder) / "settings.json")
         a.install()
         command = json.loads(a.settings.read_text("utf-8"))["statusLine"]["command"]
-        assert " " not in command, command
-        out = subprocess.run(["cmd", "/c", command], input=b"{}", stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+        assert " " not in command and a.installed, command
+        out = subprocess.run(["cmd", "/c", command], input=agy("a", 0.42), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30, env={**os.environ, "LOCALAPPDATA": folder})
         assert out.returncode == 0 and not out.stdout and not out.stderr, out
+        assert a.snapshot().weekly.remaining == 42 and [s.id for s in a.sessions(time.time())] == ["agy-a"]
 
 
 def test_antigravity_display():
