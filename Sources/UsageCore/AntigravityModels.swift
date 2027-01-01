@@ -83,13 +83,17 @@ public enum AntigravityStatusline {
     /// Whether a session tells something it has not told before. Every redraw
     /// carries its last-known limits, so an idle session repeats old values
     /// long after another one learned newer ones.
-    public static func isNews(_ buckets: [String: Bucket], seen: [String: Bucket]?, saved: Saved?) -> Bool {
+    public static func isNews(_ buckets: [String: Bucket], seen: [String: Bucket]?, saved: Saved?, now: Date) -> Bool {
         if let seen { return !isSame(buckets, seen) }
         guard let saved else { return true }
-        // A resumed conversation may start with what it knew last week.
+        // First words of a session may be old ones too: it was idle since
+        // before this app listened, or is resumed from last week. Within one
+        // window usage only grows, so more left than known is not believed
+        // until the session reports a change.
         return !buckets.contains { id, one in
-            guard let at = one.resets, let known = saved.buckets[id]?.resets else { return false }
-            return at < known - UsageSnapshot.sameWindowTolerance
+            guard let known = saved.buckets[id], let end = known.resets, end > now.timeIntervalSince1970 else { return false }
+            if let at = one.resets, abs(at - end) > UsageSnapshot.sameWindowTolerance { return at < end }
+            return one.left > known.left + 0.005
         }
     }
 

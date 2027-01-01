@@ -1209,6 +1209,8 @@ final class AgentSessionScannerTests: XCTestCase {
         _ = bridge.runBridge(input: agy("idle", weekly: 0.9), now: now + 90)
         XCTAssertEqual(left(), 50, "a redraw repeats what it knew")
         XCTAssertEqual(bridge.latestSnapshot()?.observedAt, now + 60, "and does not make it look fresh")
+        _ = bridge.runBridge(input: agy("idle since before", weekly: 0.8), now: now + 95)
+        XCTAssertEqual(left(), 50, "nor does a session heard for the first time")
         // An early reset is news, although it goes up.
         _ = bridge.runBridge(input: agy("busy", weekly: 1), now: now + 120)
         XCTAssertEqual(left(), 100)

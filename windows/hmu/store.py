@@ -13,10 +13,11 @@ from PySide6.QtCore import QObject, QTimer, Signal
 
 from . import local, models, text
 from . import update as updates
+from .antigravity import Antigravity
 from .models import PROVIDERS, POLICIES, Mood, Poll, Snapshot, Window
 from .providers import GUIDE, VERSION, Claude, Codex, Problem, is_newer
 
-LAST = {"claude": "lastClaude", "codex": "lastCodex"}
+LAST = {"claude": "lastClaude", "codex": "lastCodex"}  # Antigravity's is in a file of its own
 CLAUDE_SETUP = text.t("https://code.claude.com/docs/ko/setup", "https://code.claude.com/docs/en/setup")
 
 
@@ -80,12 +81,12 @@ class Store(QObject):
         self.codex = Codex(settings.codexPath, push=lambda s: self._back.emit(lambda: self.apply(s, False)),
                            changed=lambda: self._back.emit(lambda: self.kick("codex")),
                            login=lambda ok, why: self._back.emit(lambda: self._codex_login(ok, why)))
-        self.bridge, self.scanner = local.Bridge(), local.SessionScanner()
+        self.bridge, self.scanner, self.antigravity = local.Bridge(), local.SessionScanner(), Antigravity()
         self.loops = {p: Loop(self, lambda p=p: self._refresh(p)) for p in PROVIDERS}
         self._scanning = self._metering = False
         self.easy = False  # the PC is busy: look for sessions less often
         self._turn = self._activity_turn = 0
-        self._log_seen = self._bridge_seen = None
+        self._log_seen = self._bridge_seen = self._agy_seen = None
         self._note = QTimer(self, singleShot=True, interval=6000, timeout=self._clear_note)
         self._clock_at = time.time()
 
@@ -165,7 +166,7 @@ class Store(QObject):
         s = self.states[p].snapshot
         if not s:
             return None
-        f = models.freshness(s.observed, self.now, POLICIES[p].live_window)
+        f = models.freshness(s.observed, self.now, POLICIES[p].live_window, POLICIES[p].stale_after)
         return "recent" if s.source == "claudeWeeklyCache" and f == "live" else f
 
     @property
@@ -258,6 +259,37 @@ class Store(QObject):
         self.claude.forget()
         self._connection("claude", "setup", "claudeNotConnected", text.NOT_CONNECTED)
 
+    def load_antigravity(self):
+        """Reads what the CLI last said; nothing is asked."""
+        state, agy = self.states["antigravity"], self.antigravity
+        if not agy.installed:
+            state.snapshot = None
+            return self._connection("antigravity", "setup", *(("agyOut", text.AGY_OUT) if agy.cli_present else ("noAgy", text.NO_AGY)))
+        found = agy.snapshot()
+        if not found:
+            state.snapshot = None
+            return self._connection("antigravity", "setup", "agyEmpty", text.AGY_EMPTY)
+        # The file is the whole truth: nothing older is mixed in.
+        state.poll.success(time.time(), found.differs(state.snapshot))
+        state.snapshot = found
+        self._connection("antigravity", "connected")
+
+    def set_antigravity(self, on):
+        """Points agy's statusline at this app, or gives the old one back."""
+        if on:
+            self.antigravity.install()
+        else:
+            self.antigravity.uninstall()
+            self.antigravity.forget()
+        self.load_antigravity()
+        self.check_sessions()
+
+    def connect_antigravity(self):
+        try:
+            self.set_antigravity(True)
+        except (OSError, ValueError) as e:
+            self._connection("antigravity", "failing", None, str(e))
+
     def set_auto_refresh(self, on):
         self.settings.claudeAutoRefresh = on
         self.claude.set_auto_refresh(on)
@@ -309,6 +341,9 @@ class Store(QObject):
 
     def _refresh(self, p):
         state = self.states[p]
+        if p == "antigravity":
+            self.load_antigravity()
+            return self._sleep(p)
         if p == "claude":
             self._load_bridge()
             if not self.settings.claudeConnected:
@@ -393,7 +428,7 @@ class Store(QObject):
 
     def _load_local(self):
         now = time.time()
-        for p in PROVIDERS:
+        for p in LAST:
             saved = getattr(self.settings, LAST[p])
             if saved and (p != "claude" or self.settings.claudeConnected):
                 try:
@@ -428,13 +463,16 @@ class Store(QObject):
 
         def look():
             now = time.time()
-            return local.codex_log_changed(), self.bridge.changed(), {p: local.busy_level(p, now) for p in PROVIDERS} if meter else None
+            return local.codex_log_changed(), self.bridge.changed(), self.antigravity.changed(), {p: local.busy_level(p, now) for p in PROVIDERS} if meter else None
 
         def done(found, error):
             self._metering = False
             if error:
                 return
-            log, hint, levels = found
+            log, hint, agy, levels = found
+            if agy != self._agy_seen:
+                self._agy_seen = agy
+                self.load_antigravity()
             if log and log != self._log_seen:
                 self._log_seen = log
                 self._load_codex_log()
@@ -465,7 +503,7 @@ class Store(QObject):
             if error is None and found != self.sessions:
                 self.sessions = found
                 self.changed.emit()
-        self.background(self.scanner.scan, done)
+        self.background(lambda: self.scanner.scan() + self.antigravity.sessions(time.time()), done)
 
     # New versions
 

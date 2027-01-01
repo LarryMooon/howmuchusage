@@ -6,10 +6,12 @@ import re
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 
-PROVIDERS = ("claude", "codex")
-NAMES = {"claude": "Claude", "codex": "Codex"}
-TAGS = {"claude": "CL", "codex": "CX"}
-USAGE_URLS = {"claude": "https://claude.ai/settings/usage", "codex": "https://chatgpt.com/codex/settings/usage"}
+PROVIDERS = ("claude", "codex", "antigravity")
+NAMES = {"claude": "Claude", "codex": "Codex", "antigravity": "Antigravity"}
+TAGS = {"claude": "CL", "codex": "CX", "antigravity": "AG"}
+USAGE_URLS = {"claude": "https://claude.ai/settings/usage", "codex": "https://chatgpt.com/codex/settings/usage",
+              # There is no web page for it; this says where to look.
+              "antigravity": "https://antigravity.google/docs/plans#check-your-usage-and-quota"}
 
 
 class Workload:
@@ -64,8 +66,10 @@ def date(value):
 
 SAME_WINDOW = 3600
 SOURCES = {"codexAppServer": "app-server", "codexSessionLog": "local Codex log", "claudeOAuth": "account usage API",
-           "claudeStatusline": "Claude Code statusline", "claudeWeeklyCache": "Cached weekly limit"}
-ACTIVE = ("codexAppServer", "claudeOAuth")
+           "claudeStatusline": "Claude Code statusline", "claudeWeeklyCache": "Cached weekly limit", "antigravityStatusline": "Antigravity CLI statusline"}
+# Antigravity's is passive too, but it carries every limit, and the bridge lets
+# only news from the server through: lower values are real there.
+ACTIVE = ("codexAppServer", "claudeOAuth", "antigravityStatusline")
 
 
 def duration_label(m):
@@ -143,7 +147,7 @@ class Snapshot:
     no_session: bool = None
 
     def __post_init__(self):
-        if self.active and self.no_session is None:
+        if self.active and self.provider != "antigravity" and self.no_session is None:
             self.no_session = self.weekly is not None and self.session is None
 
     @property
@@ -253,9 +257,9 @@ def plan_name(raw):
 
 # Display
 
-def freshness(observed, now, live):
+def freshness(observed, now, live, stale=900):
     age = now - observed
-    return "live" if age <= live else "recent" if age <= 900 else "stale"
+    return "live" if age <= live else "recent" if age <= stale else "stale"
 
 
 def level_for(remaining): return "critical" if remaining <= 5 else "warning" if remaining <= 10 else "good"
@@ -279,11 +283,11 @@ class Line:
     def percent(self): return "Paused" if self.paused else "MAX" if self.unlimited else "--" if self.remaining is None else f"{self.remaining}%"
 
 
-def line_for(w, fresh, now):
+def line_for(w, fresh, now, assumes=False):
     passed = w.passed(now)
     if passed:
         # A reset this recent is assumed to have restored the full quota.
-        left = 100 if fresh != "stale" and now - w.resets <= 300 else None
+        left = 100 if assumes or (fresh != "stale" and now - w.resets <= 300) else None
     else:
         left = w.remaining
     level = "stale" if fresh == "stale" or left is None else level_for(left)
@@ -292,12 +296,15 @@ def line_for(w, fresh, now):
 
 def headline_lines(s, fresh, now):
     weekly = s.weekly
-    if s.provider == "claude" and weekly and weekly.used >= 100:
+    # Nobody asks Antigravity's server, so the next value may be days off.
+    # Without use here a passed reset most likely left the limit full.
+    assumes = s.provider == "antigravity"
+    if (s.provider == "claude" or assumes and not (weekly and weekly.passed(now))) and weekly and weekly.used >= 100:
         # A previous week's observation cannot confirm a new session.
         waiting = weekly.passed(now)
         return [Line("5h", None, waiting or fresh != "live", waiting, "stale" if waiting or fresh == "stale" else "critical", weekly.resets, paused=not waiting),
                 line_for(weekly, "stale" if waiting else fresh, now)]
-    lines = [line_for(w, fresh, now) for w in s.headline]
+    lines = [line_for(w, fresh, now, assumes) for w in s.headline]
     if not s.has_no_session:
         return lines
     return [Line("5h", 100, False, False, "stale" if fresh == "stale" else "good", None, unlimited=True)] + lines
@@ -344,6 +351,9 @@ class PollPolicy:
     @property
     def live_window(self): return self.idle + 60
 
+    @property
+    def stale_after(self): return 43200 if self is POLICIES["antigravity"] else 900
+
     def next_delay(self, p, now):
         if p.failures > 0:
             delay = min(900, 30 * 2 ** min(p.failures - 1, 10))
@@ -376,7 +386,9 @@ class PollPolicy:
 
 
 # The Claude usage endpoint is unofficial and refuses aggressive clients.
-POLICIES = {"codex": PollPolicy(30, 60, 120, 10), "claude": PollPolicy(180, 240, 300, 45)}
+# For Antigravity only a small file is read, and its changes are watched for.
+# What it says stays true while nobody uses the plan, so it ages slowly.
+POLICIES = {"codex": PollPolicy(30, 60, 120, 10), "claude": PollPolicy(180, 240, 300, 45), "antigravity": PollPolicy(600, 3540, 3540, 1)}
 RATE_LIMITED_MINIMUM = 300
 
 

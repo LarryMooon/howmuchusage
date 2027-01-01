@@ -39,6 +39,9 @@ def make():
     return x
 
 
+def t_(ko, en): return A.text.t(ko, en)
+
+
 def spin(seconds=0.05):
     end = time.time() + seconds
     while time.time() < end:
@@ -146,6 +149,58 @@ def test_renew_hint():
         state.connection, state.poll = before
         x.store.set_auto_refresh(False)
     x.popover.close_()
+
+
+def test_three_services():
+    st, look, numbers, now = x.store, s.menuBarStyle, s.palNumbers, x.store.now
+    agy, before = st.states["antigravity"], st.states["antigravity"].connection
+    codex, kept = st.states["codex"], (st.states["codex"].snapshot, st.states["codex"].connection)
+    windows = lambda a, b: [M.Window("session", a, now + 7000, 300), M.Window("weekly", b, now + 3e5, 10080)]  # noqa: E731
+    try:
+        s.palNumbers = True
+        codex.snapshot, codex.connection = M.Snapshot("codex", windows(2, 93), "codexAppServer", now), ("connected", None, None)
+        x.show_popover()
+        x.popover.panel.open_settings()
+        spin(0.1)
+        click(x.popover.panel, t_("Antigravity 보이기", "Show Antigravity"))
+        assert s.services == ["claude", "codex", "antigravity"] and not agy.snapshot
+        agy.connection = ("setup", "agyOut", A.text.AGY_OUT)
+        x.popover.panel.close_settings()
+        spin(0.1)
+        assert any(t_("Antigravity 연결", "Connect Antigravity") in str(h[6]) for h in x.popover.panel.hits)
+        # Not connected it takes no room in the taskbar.
+        assert len(x.figures.providers) == 2
+        agy.snapshot, agy.connection = M.Snapshot("antigravity", [*windows(19, 34), M.Window("model", 60, now + 2e5, 10080, "Claude·GPT")], "antigravityStatusline", now, "Pro"), ("connected", None, None)
+        for style, width in (("line", 206), ("silhouette", 206), ("pals", 204), ("bars", 308)):
+            s.menuBarStyle = style
+            x.render()
+            spin(0.1)
+            assert x.figures.width == width and x.figures.providers == ["claude", "codex", "antigravity"], (style, x.figures.width)
+            x.popover.panel.refresh()
+            x.popover.grab()
+            if style != "bars":
+                assert [x.figures.provider_at(at) for at in (20, 88, 156)] == ["claude", "codex", "antigravity"]
+        s.menuBarStyle = "line"
+        x.popover.close_()
+        s.floating, s.floatRows = True, False
+        x.render()
+        spin(0.1)
+        p = x.floating.panel
+        p.grab()
+        line, button = next(h[0] for h in p.hits if h[6] == "figures"), next(h[0] for h in p.hits if t_("작업 표시줄로 넣기", "Back into the taskbar") in str(h[6]))
+        assert line.right() <= p.width() and not line.intersects(button)
+        s.floating, s.floatRows = False, True
+        s.show_service("antigravity", False)
+        x.render()
+        assert len(x.figures.providers) == 2
+        for q in ("claude", "codex"):
+            s.show_service(q, False)
+        assert s.services == ["codex"], "one has to stay"
+    finally:
+        s.services, s.menuBarStyle, s.palNumbers, s.floating, s.floatRows = ["claude", "codex"], look, numbers, False, True
+        agy.snapshot, agy.connection, codex.snapshot, codex.connection = None, before, *kept
+        x.popover.close_()
+        x.render()
 
 
 def test_outside():

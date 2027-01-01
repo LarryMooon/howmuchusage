@@ -13,7 +13,8 @@ BEAT = 0.2
 INKS = dict(ink=0x272842, cream=0xFFF4D7, rose=0xF38787, gold=0xFFCB53, goldShade=0xE0A020, dust=0xC9BFAE, white=0xFFFFFF, sleepZ=0x8F9BD0,
             question=0x7D8585, sweatLight=0xBFE6FF, sweatDark=0x7CC7F2, warning=0xF0A020, critical=0xE5484D)
 BODY = {"waiting": (0xAAB1B1, 0x8B9292, 0x5F6565, 0x5F6565, 0xD5D9D9), "claude": (0xFF9C52, 0xE0702F, 0x5A3A2E, 0x80594A, 0xFFE0BD),
-        "codex": (0x5CBCF7, 0x2F86D0, 0x26374F, 0x46607F, 0xD9F1FF)}
+        "codex": (0x5CBCF7, 0x2F86D0, 0x26374F, 0x46607F, 0xD9F1FF),
+        "antigravity": (0xB99BFF, 0x8660D6, 0x3A2E58, 0x63538A, 0xE9DEFF)}
 
 
 def rgb(ink, provider, waiting, dark):
@@ -27,7 +28,7 @@ def rgb(ink, provider, waiting, dark):
 def rnd(v): return floor(v + 0.5)
 def beats(level, sleeping): return 8 if sleeping else {2: 1, 1: 2}.get(level, 4)
 def interval(level, sleeping): return BEAT * beats(level, sleeping)
-def pair_width(count): return WIDTH * 2 + GAP if count >= 2 else WIDTH
+def pair_width(count, spread=0): return max(1, count) * (WIDTH + spread) + max(0, count - 1) * GAP  # spread: room for numbers
 def moving(m): return m.activity > 0 and not m.sleeping and not m.waiting
 def ink_for(n): return "critical" if n <= 5 else "warning" if n <= 10 else "main"
 
@@ -237,7 +238,7 @@ class Canvas:
         self.marks(m, (9, 8), (10, 4), (9, 3))
 
 
-def pixels(pals, scene=None, progress=0.0, actor=0):
+def pixels(pals, scene=None, progress=0.0, actor=0, spread=0):
     """The menu bar row of (kind, mood): one, or two facing each other,
     optionally in a scene."""
     if len(pals) < 2:
@@ -245,6 +246,14 @@ def pixels(pals, scene=None, progress=0.0, actor=0):
         for kind, mood in pals:
             c.draw(kind, mood)
         return c.pixels
+    if len(pals) > 2:
+        # Three walk in a row and do not play together.
+        out = []
+        for slot, (kind, mood) in enumerate(pals):
+            c = Canvas(slot * (WIDTH + GAP + spread), -1 if moving(mood) and mood.frame % 2 and kind != "snail" else 0, kind != "fox", slot)
+            c.draw(kind, mood)
+            out += c.pixels
+        return out
     u, shift, heart, ball, jump, busy = max(0.0, min(1.0, progress)), 0, False, None, [0, 0], None
     target = 1 if actor == 1 else 0
     center = (31, 48)[target]
@@ -366,13 +375,13 @@ class Animator:
             else:
                 self.next_scene = now + random.uniform(30, 60)
 
-    def content(self, now):
+    def content(self, now, spread=0):
         """(pixels, what each slot is) for the row right now."""
         row = [(kind, replace(mood, frame=0 if self.still else self.frames.get(p, 0), blinking=not self.still and now < self.blink_until.get(p, 0)))
                for p, kind, mood, _ in self.pals]
         scene = None if self.still else self.scene
         progress = (now - scene[1]) / SCENES[scene[0]] if scene else 0
-        return tuple(pixels(row, scene and scene[0], progress, self.actor)), tuple((p, m.waiting, stale) for p, _, m, stale in self.pals)
+        return tuple(pixels(row, scene and scene[0], progress, self.actor, spread)), tuple((p, m.waiting, stale) for p, _, m, stale in self.pals)
 
 
 def paint(c, content, dark):

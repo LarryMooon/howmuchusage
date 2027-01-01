@@ -53,7 +53,7 @@ class Colors:
         return dict(good=self.green, warning=self.yellow, critical=self.red, stale=self.secondary)[level]
 
 
-SERVICE = {"claude": QColor.fromRgbF(1, 0.58, 0.25), "codex": QColor.fromRgbF(0.31, 0.68, 0.95)}
+SERVICE = {"claude": QColor.fromRgbF(1, 0.58, 0.25), "codex": QColor.fromRgbF(0.31, 0.68, 0.95), "antigravity": QColor.fromRgbF(0.69, 0.55, 1)}
 GOLD = QColor.fromRgbF(0.91, 0.67, 0.13)
 
 

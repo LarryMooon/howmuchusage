@@ -258,7 +258,7 @@ def parts(kind, move, step, twitch=False):
 
 # Drawing
 
-def accent(provider): return 0xFF9C52 if provider == "claude" else 0x5CBCF7
+def accent(provider): return {"claude": 0xFF9C52, "codex": 0x5CBCF7, "antigravity": 0xB99BFF}[provider]
 
 
 def bar_ink(dark): return 0xFFFFFF if dark else 0x16181D

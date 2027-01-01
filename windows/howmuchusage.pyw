@@ -68,6 +68,11 @@ def main():
         from hmu.local import Bridge
         sys.stdout.buffer.write(Bridge().run(sys.stdin.buffer.read()))
         return 0
+    if "--antigravity-statusline" in sys.argv:
+        # The same inside the Antigravity CLI.
+        from hmu.antigravity import Antigravity
+        sys.stdout.buffer.write(Antigravity().run(sys.stdin.buffer.read()))
+        return 0
 
     import ctypes
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)

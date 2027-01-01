@@ -1,5 +1,13 @@
 # Howmuchusage Release Notes
 
+## 2.9.0
+
+- Antigravity joins Claude and Codex. Switch it on at the top of Settings and press "Connect Antigravity": its five-hour and weekly limits, and those of Claude and GPT in it once used, arrive while you use the Antigravity CLI (`agy`). Its sessions live in the cat house in purple.
+- With three services the menu bar shows three animals in a row, each with its percentages behind it. One or two look as before.
+- Which services to show is now chosen with three buttons at the top of Settings.
+- Opening the popover after a long time no longer lets a crowd of cats out: whoever left in the meantime is gone.
+- Windows gets the same changes and the same number.
+
 ## 2.8.6
 
 - When automatic login renewal is off, a small line under the Claude limits says so. Without it the usage stops after some hours unless Claude Code is opened. "Turn on" switches it on; the × hides the line for good.

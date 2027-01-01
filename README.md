@@ -2,7 +2,8 @@
 
 A tiny macOS menu bar app that shows how much **Claude** and **Codex** usage
 you have left — updated automatically, no matter where you use them (Mac,
-web, iPhone, iPad).
+web, iPhone, iPad). **Antigravity** can join them: its limits come from its
+command line tool while you use it.
 
 <p align="center">
   <img src="docs/images/cat-house.gif" alt="Clicking the menu bar item opens the usage with a cat house below it. Sessions arrive as cats, subagents as kittens; cats are petted and chase a laser; dark mode closes the curtains; the popover is dragged out into a small window and dropped back into the menu bar" width="640">
@@ -51,8 +52,8 @@ version and notarization before quitting a running copy. It keeps macOS
 quarantine protections intact.
 
 Manual download:
-[Howmuchusage-2.8.6-universal-macos.zip](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.8.6-universal-macos.zip)
-([SHA-256](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.8.6-universal-macos.zip.sha256)).
+[Howmuchusage-2.9.0-universal-macos.zip](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.9.0-universal-macos.zip)
+([SHA-256](https://github.com/LarryMooon/howmuchusage/raw/main/Downloads/Howmuchusage-2.9.0-universal-macos.zip.sha256)).
 Move the app to Applications and open it. If verification fails, keep the
 existing copy and check the release source.
 
@@ -110,7 +111,7 @@ It keeps itself up to date (Settings › Update automatically). More, in Korean:
 
 - The popover has a short usage list, with Claude's per-model limits such as
   Fable (click a service for the source and details), and a separate settings screen behind ⚙: display
-  (Both / Claude / Codex), style, pals, numbers, reduce motion or compact
+  (Claude / Codex / Antigravity), style, pals, numbers, reduce motion or compact
   size, Launch at Login, accounts and diagnostics. It follows the Mac's
   language (Korean or English).
 - The last account value is kept across relaunches, so a server that is
@@ -137,6 +138,7 @@ is on and the app is running.
 |---|---|---|
 | Codex | `codex app-server` → `account/rateLimits/read` (plus live push updates) | Official Codex protocol |
 | Codex (fallback) | `~/.codex/sessions` logs | Only changes when Codex runs on this Mac |
+| Antigravity | The [statusline](https://antigravity.google/docs/cli/statusline) of the Antigravity CLI (`agy`) | Official input; only changes while `agy` runs on this Mac |
 | Claude | `api.anthropic.com/api/oauth/usage` using Claude Code's login | **Unofficial** endpoint used by Claude Code itself; may change |
 | Claude (optional) | Claude Code statusline `rate_limits` | Officially documented; only while Claude Code runs on this Mac |
 
@@ -173,6 +175,16 @@ If anything disagrees with the official pages, trust the official pages:
 ## Connect your accounts
 
 Open the menu bar item; each service has a one-click setup.
+
+**Antigravity**
+
+- Switch it on at the top of Settings, then press **Connect Antigravity** in
+  the popover. This adds the app to the statusline in
+  `~/.gemini/antigravity-cli/settings.json`; a statusline of your own keeps
+  showing, and **Disconnect Antigravity** (Settings › Advanced) puts it back.
+- The numbers arrive the next time you use `agy`. The desktop app alone does
+  not hand them over. The app never starts `agy`, reads no Google login and
+  keeps only the limits, the folder's name, the state and running subagents.
 
 **Codex**
 

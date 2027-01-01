@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 
 from . import catpose
 from .catart import COATS
+from .models import NAMES
 from .room import on_lamp
 
 W, H = 320.0, 190.0
@@ -27,7 +28,6 @@ ROOM = 22.0
 BOX_AT = (283.0, 181.0)
 STROLL, TROT, DASH = 24.0, 40.0, 128.0
 YARN_ROOM = (22.0, 234.0)
-NAMES = {"claude": "Claude", "codex": "Codex"}
 
 
 @dataclass

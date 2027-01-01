@@ -13,7 +13,7 @@ DAYS = "월화수목금토일"
 def t(ko, en): return ko if KOREAN else en
 
 
-def service(p): return t("코덱스", "Codex") if p == "codex" else "Claude"
+def service(p): return {"claude": "Claude", "codex": t("코덱스", "Codex"), "antigravity": "Antigravity"}[p]
 
 
 def window_label(label):
@@ -49,7 +49,6 @@ def reset_time(at, now):
 STYLES = {"silhouette": t("실루엣", "Silhouette"), "line": t("한 줄 그림", "Line art"), "pals": t("픽셀 친구", "Pixel pals"), "bars": t("막대", "Bars")}
 RUNNERS = {"cat": t("고양이", "Cat"), "puppy": t("강아지", "Puppy"), "bunny": t("토끼", "Bunny"), "fox": t("여우", "Fox")}
 PALS = {"fox": t("여우", "Fox"), "cat": t("길쭉 고양이", "Long cat"), "whale": t("고래", "Whale"), "snail": t("달팽이", "Snail")}
-MODES = {"both": t("둘 다", "Both"), "claude": "Claude", "codex": "Codex"}
 
 
 def activity(level): return (("쉬는 중", "일하는 중", "바쁨") if KOREAN else ("resting", "working", "busy"))[max(0, min(2, level))]
@@ -75,8 +74,14 @@ NO_CODEX = "Codex CLI not found in the usual places. Install it (npm install -g 
 CODEX_OUT = "Sign in with ChatGPT to show Codex usage."
 CODEX_KEY = "Codex is signed in with an API key; plan limits need a ChatGPT sign-in."
 CODEX_EMPTY = "Codex returned no usage windows yet."
+NO_AGY = "Antigravity CLI (agy) has not run on this PC yet."
+AGY_OUT = "Connect to get the limits from the Antigravity CLI while you use it."
+AGY_EMPTY = "Connected. Use the Antigravity CLI once and its limits appear."
 
 _MESSAGES = {
+    NO_AGY: "이 PC에서 Antigravity CLI(agy)를 쓴 적이 없어요.",
+    AGY_OUT: "연결하면 Antigravity CLI를 쓸 때 사용량을 받아와요.",
+    AGY_EMPTY: "연결됐어요. Antigravity CLI(agy)를 한 번 쓰면 사용량이 나와요.",
     NOT_CONNECTED: "연결하면 모든 기기의 Claude 요금제 사용량을 보여줘요.",
     SIGNED_OUT: "Claude Code가 로그아웃 상태예요. 터미널에서 `claude` 실행 후 /login을 한 번 해 주세요.",
     EXPIRED: "Claude Code 로그인이 만료됐어요. Claude Code를 한 번 열면 자동으로 이어져요.",

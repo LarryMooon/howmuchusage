@@ -221,6 +221,103 @@ def test_bridge():
             assert settings.read_text("utf-8") == "{oops", "broken settings stay untouched"
 
 
+def agy(id, weekly=0.9, resets="2027-01-08T07:50:32Z", state="idle", quota=None, **more):
+    return json.dumps({"conversation_id": id, "conversation_title": "SECRET TITLE", "email": "someone@example.com", "transcript_path": "C:\\Users\\me\\secret.jsonl",
+                       "workspace": {"project_dir": "C:\\Users\\me\\work\\shop"}, "plan_tier": "Pro", "agent_state": state,
+                       "quota": {"gemini-weekly": {"remaining_fraction": weekly, "reset_time": resets, "reset_in_seconds": time.time() % 1000}, **(quota or {})}, **more}).encode()
+
+
+def test_antigravity_limits():
+    from hmu.antigravity import Antigravity
+    now = 1_798_840_000
+    with tempfile.TemporaryDirectory() as folder:
+        a = Antigravity(Path(folder) / "app", Path(folder) / "cli/settings.json")
+        assert a.snapshot() is None and not a.cli_present
+        assert a.run(agy("a", 0.66, quota={"gemini-5h": {"remaining_fraction": 0.81, "reset_time": "2027-01-02T03:00:00Z"}, "3p-weekly": {"remaining_fraction": 0.4},
+                                           "3p-5h": {"remaining_fraction": 1.0}, "odd": {"remaining_amount": 12}, "gemini-session": {"remaining_fraction": 0.1, "disabled": True}}), now) == b""
+        s = a.snapshot()
+        assert (s.session.remaining, s.weekly.remaining, s.plan, s.observed) == (81, 66, "Pro", now) and not s.has_no_session
+        assert [w.name for w in s.extra] == ["Claude·GPT"], "only what is used takes a line"
+        for file in Path(folder).rglob("*.json"):
+            text = file.read_text("utf-8")
+            assert not any(x in text for x in ("SECRET", "example.com", "Users", "secret.jsonl")), file
+        left = lambda: a.snapshot().weekly.remaining  # noqa: E731
+        a.run(agy("idle", 0.66), now + 1)
+        a.run(agy("a", 0.5), now + 60)
+        a.run(agy("idle", 0.66), now + 90)
+        assert left() == 50 and a.snapshot().observed == now + 60, "a redraw repeats what it knew"
+        a.run(agy("idle since before", 0.8), now + 95)
+        assert left() == 50, "nor does a session heard for the first time"
+        a.run(agy("a", 1.0), now + 120)
+        assert left() == 100, "an early reset is news"
+        a.run(agy("old", 0.2, "2027-01-01T07:50:32Z"), now + 130)
+        a.run(b"nonsense", now + 131)
+        assert left() == 100, "a resumed conversation knows last week's limits"
+
+
+def test_antigravity_sessions():
+    from hmu.antigravity import Antigravity
+    now = time.time()
+    with tempfile.TemporaryDirectory() as folder:
+        a = Antigravity(Path(folder) / "app", Path(folder) / "settings.json")
+        a.run(agy("a", state="tool_use", subagents=[{"name": "scout", "status": "running"}, {"name": "done", "status": "completed"}]), now)
+        a.run(agy("b", state="working", tool_confirmation_pending=True), now)
+        a.run(agy("", state="initializing"), now)
+        found = a.sessions(now)
+        assert [(s.id, s.state, s.project, [c.title for c in s.children]) for s in found] == [("agy-a", "working", "shop", ["scout"]), ("agy-b", "waiting", "shop", [])]
+        # It never says goodbye: silence puts it to rest, then it is gone.
+        assert [s.state for s in a.sessions(now + 1000)] == ["resting"] * 2 and a.sessions(now + 4000) == []
+
+
+def test_antigravity_hook():
+    from hmu.antigravity import Antigravity
+    with tempfile.TemporaryDirectory() as folder:
+        f = Path(folder)
+        settings = f / "settings.json"
+        a = Antigravity(f / "app", settings)
+        a.install()
+        line = json.loads(settings.read_text("utf-8"))["statusLine"]
+        assert a.installed and line["stack_with_default"] is True and '"' not in line["command"] and "--antigravity-statusline" in a.script.read_text("utf-8", "replace")
+        a.uninstall()
+        assert json.loads(settings.read_text("utf-8")) == {}
+        mine = {"theme": "x", "statusLine": {"type": "command", "command": "echo mine", "padding": 1}}
+        settings.write_text(json.dumps(mine), "utf-8")
+        a.install()
+        a.install()  # twice must not lose what was there
+        line = json.loads(settings.read_text("utf-8"))["statusLine"]
+        assert line["padding"] == 1 and "stack_with_default" not in line and a.run(agy("a")).strip() == b"mine"
+        a.uninstall()
+        assert json.loads(settings.read_text("utf-8")) == mine
+        settings.write_text(json.dumps({"statusLine": {"command": "echo no", "enabled": False}}), "utf-8")
+        a.install()
+        assert a.run(agy("a")) == b"", "one that was switched off stays off"
+        a.uninstall()
+        a.forget()
+        assert a.snapshot() is None and a.sessions(time.time()) == []
+
+
+def test_antigravity_command():
+    """As agy runs it: `cmd /c` and the command, limits on stdin."""
+    from hmu.antigravity import Antigravity
+    with tempfile.TemporaryDirectory(prefix="with space ") as folder:
+        a = Antigravity(Path(folder) / "app", Path(folder) / "settings.json")
+        a.install()
+        command = json.loads(a.settings.read_text("utf-8"))["statusLine"]["command"]
+        assert " " not in command, command
+        out = subprocess.run(["cmd", "/c", command], input=b"{}", stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+        assert out.returncode == 0 and not out.stdout and not out.stderr, out
+
+
+def test_antigravity_display():
+    now = 1_800_000_000
+    shot = lambda weekly, reset: M.Snapshot("antigravity", [M.Window("session", 40, now - 7200, 300), M.Window("weekly", weekly, now + reset, 10080)], "antigravityStatusline", now - 10000)  # noqa: E731
+    policy = M.POLICIES["antigravity"]
+    assert [M.freshness(now - n, now, policy.live_window, policy.stale_after) for n in (3000, 10000, 50000)] == ["live", "recent", "stale"] and M.POLICIES["claude"].stale_after == 900
+    assert [x.remaining for x in M.headline_lines(shot(30, 90000), "recent", now)] == [100, 70]
+    assert [x.paused for x in M.headline_lines(shot(100, 90000), "recent", now)] == [True, False]
+    assert [x.remaining for x in M.headline_lines(shot(100, -60), "recent", now)] == [100, 100]
+
+
 def test_bridge_command():
     """The command as Claude Code runs it, in a shell."""
     command = local.Bridge().command

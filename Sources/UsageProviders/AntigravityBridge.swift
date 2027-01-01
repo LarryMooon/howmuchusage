@@ -57,7 +57,7 @@ public struct AntigravityBridge: Sendable {
         let file = sessionsFolder.appendingPathComponent(SHA256.hash(data: Data(name.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined() + ".json")
         let before: AntigravityStatusline.Session? = read(file)
         session.seen = report.buckets ?? before?.seen
-        if let buckets = report.buckets, AntigravityStatusline.isNews(buckets, seen: before?.seen, saved: saved()) {
+        if let buckets = report.buckets, AntigravityStatusline.isNews(buckets, seen: before?.seen, saved: saved(), now: now) {
             write(AntigravityStatusline.Saved(observedAt: now.timeIntervalSince1970, plan: report.plan, buckets: buckets), to: quotaFile)
         }
         if var old = before {
