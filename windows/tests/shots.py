@@ -23,6 +23,7 @@ out, dark = Path(sys.argv[1]), [True]
 out.mkdir(parents=True, exist_ok=True)
 win.light = lambda system=False: not dark[0]
 win.nobody_there = lambda: False
+win.still = lambda: False
 win.taskbar_items = lambda: None
 W = M.Window
 

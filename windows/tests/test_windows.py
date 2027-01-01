@@ -20,6 +20,7 @@ mouse = [QPointF(500, 500), False]
 win.pointer = lambda: (QPointF(mouse[0]), mouse[1])
 win.buttons = lambda: (mouse[1], False)
 win.nobody_there = lambda: False
+win.still = lambda: False  # whatever this PC prefers
 win.front_is_ours = lambda: True
 win.fullscreen_over_taskbar = lambda: False
 real_items, win.taskbar_items = win.taskbar_items, lambda: None  # whatever is open on this PC
