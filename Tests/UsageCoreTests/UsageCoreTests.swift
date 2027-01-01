@@ -1078,6 +1078,17 @@ final class CatHouseTests: XCTestCase {
         XCTAssertEqual(Set(house.cats.map(\.bed)).count, 8)
     }
 
+    func testWhoeverLeftDoesNotPileUp() {
+        var house = CatHouse(seed: 3)
+        house.settle([session("a")], kinds: kinds)
+        // Sessions come and go while nothing moves, as in a hidden window.
+        for i in 0..<200 { house.update([session("s\(i)", kittens: 2)], kinds: kinds) }
+        XCTAssertLessThanOrEqual(house.cats.filter(\.leaving).count, CatHouse.maxLeaving)
+        XCTAssertEqual(house.cats.filter { !$0.leaving && !$0.isKitten }.count, 2)
+        run(&house, 60)
+        XCTAssertEqual(Set(house.cats.filter { !$0.isKitten }.map(\.id)), ["s199", "home-codex"])
+    }
+
     func testBothServicesLiveHereEvenWithoutSessions() {
         var house = CatHouse(seed: 3)
         house.settle([session("a")], kinds: kinds)

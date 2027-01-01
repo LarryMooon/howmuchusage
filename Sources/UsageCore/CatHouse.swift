@@ -10,6 +10,8 @@ import Foundation
 public struct CatHouse {
     public static let size = CGSize(width: 320, height: 190)
     public static let maxAdults = 12
+    /// More than this on their way out at once is a stampede.
+    static let maxLeaving = 8
     public static let maxKittens = 6
     /// Kittens of all mothers together.
     static let maxLitter = 20
@@ -240,6 +242,13 @@ public struct CatHouse {
             cats[i].script = (cats[i].isArriving ? Array(cats[i].entrance) : way(down: cats[i].place)) + [.go(CGPoint(x: -26, y: 166), 30), .vanish]
         }
         for i in cats.indices { if let mother = cats[i].mother, !ids.contains(mother) { sendHome(i) } }
+        // Who left first is gone already.
+        var tooMany = cats.filter(\.leaving).count - Self.maxLeaving
+        cats.removeAll { cat in
+            guard tooMany > 0, cat.leaving else { return false }
+            tooMany -= 1
+            return true
+        }
     }
 
     private mutating func add(_ session: AgentSession, kind: RunnerKind, arriving: Bool, after delay: CGFloat = 0) {

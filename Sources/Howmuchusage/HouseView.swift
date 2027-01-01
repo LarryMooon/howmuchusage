@@ -66,6 +66,8 @@ final class HouseCanvas: NSView {
     private var roomKey: String?
     private var turn = 0
     private var nobodyThere = false
+    /// Sessions came or went while nobody saw the house.
+    private var outdated = false
 
     override var isFlipped: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -90,13 +92,16 @@ final class HouseCanvas: NSView {
         let first = self.kinds.isEmpty || (self.sessions.isEmpty && !sessions.isEmpty)
         guard first || sessions != self.sessions || kinds != self.kinds else { return }
         self.sessions = sessions; self.kinds = kinds
-        // Unseen changes need no entrances.
-        if first || still || timer == nil { house.settle(sessions, kinds: kinds, greeting: !still && window != nil) } else { house.update(sessions, kinds: kinds) }
+        // Unseen changes need no entrances. A closed popover keeps its window
+        // and its timer, but the cats stand still: whoever left would pile up.
+        if !first, !still, timer != nil, !isSeen { outdated = true } else if first || still || timer == nil { house.settle(sessions, kinds: kinds, greeting: !still && window != nil) } else { house.update(sessions, kinds: kinds) }
         let working = sessions.filter { $0.state != .resting }.count, kittens = sessions.map(\.children.count).reduce(0, +)
         setAccessibilityLabel(UIText.t("고양이 집: 일하는 세션 \(working)개, 쉬는 세션 \(sessions.count - working)개, 서브에이전트 \(kittens)개",
                                        "Cat house: \(working) sessions working, \(sessions.count - working) resting, \(kittens) subagents"))
         refresh()
     }
+
+    private var isSeen: Bool { window.map { $0.isVisible && $0.occlusionState.contains(.visible) } == true && !nobodyThere }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -131,6 +136,10 @@ final class HouseCanvas: NSView {
         if turn % 60 == 0 { nobodyThere = Attention.isGone }
         if nobodyThere, turn % 20 != 0 { last = now; return }
         if nobodyThere { nobodyThere = Attention.isGone }
+        if outdated, !nobodyThere {
+            outdated = false
+            house.settle(sessions, kinds: kinds, greeting: true)
+        }
         // Sleepers breathe slowly; every other frame will do.
         if house.isQuiet, pointer == nil, turn % 2 == 1 { return }
         last = now

@@ -94,6 +94,23 @@ def test_popover():
     spin()
 
 
+def test_nobody_piles_up():
+    x.show_popover()
+    spin(0.1)
+    h = x.popover.panel.house
+    before = h.sessions
+    session = type(before[0]) if before else __import__("hmu.house", fromlist=["Session"]).Session
+    h.away = True  # locked or asleep: the cats stand still
+    for i in range(40):
+        h.show_sessions([session(f"s{i}", "claude", "s", "", "working")], h.kinds, h.theme, h.still, h.border)
+    assert h.outdated and not any(c.leaving for c in h.house.cats)
+    h.away = False
+    h._tick()
+    assert not h.outdated and "s39" in [c.id for c in h.house.cats] and len(h.house.cats) < 5
+    h.show_sessions(before, h.kinds, h.theme, h.still, h.border)
+    x.popover.close_()
+
+
 def test_renew_hint():
     x.show_popover()
     spin(0.1)

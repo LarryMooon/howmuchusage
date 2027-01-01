@@ -19,6 +19,7 @@ from .room import on_lamp
 
 W, H = 320.0, 190.0
 MAX_ADULTS, MAX_KITTENS, MAX_LITTER = 12, 6, 20
+MAX_LEAVING = 8  # more on their way out at once is a stampede
 FLOOR_TOP = 112.0
 # Closer than this (for cats of size 1) they would sit inside one another.
 # Depth counts double: a cat in front hides the one behind.
@@ -251,6 +252,11 @@ class CatHouse:
         for cat in self.cats:
             if cat.mother is not None and cat.mother not in ids:
                 self._send_home(cat)
+        # Who left first is gone already.
+        late = [c for c in self.cats if c.leaving]
+        gone = {id(c) for c in late[:max(0, len(late) - MAX_LEAVING)]}
+        if gone:
+            self.cats = [c for c in self.cats if id(c) not in gone]
 
     def _add(self, session, kind, arriving, delay=0.0):
         used = {c.coat for c in self.cats if not c.is_kitten and c.provider == session.provider}

@@ -44,6 +44,18 @@ def test_beds():
     assert all(c.asleep for c in h.cats) and len({c.bed for c in h.cats}) == 8
 
 
+def test_no_stampede():
+    h = CatHouse(seed=3)
+    h.settle([S("a")], KINDS)
+    # Sessions come and go while nothing moves, as with nobody there.
+    for i in range(200):
+        h.update([S(f"s{i}", kittens=2)], KINDS)
+    assert sum(c.leaving for c in h.cats) <= H.MAX_LEAVING
+    assert sum(not c.leaving and not c.is_kitten for c in h.cats) == 2
+    run(h, 60)
+    assert {c.id for c in h.cats if not c.is_kitten} == {"s199", "home-codex"}
+
+
 def test_both_services():
     h = CatHouse(3)
     h.settle([S("a")], KINDS)
