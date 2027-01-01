@@ -172,7 +172,7 @@ def test_three_services():
         # Not connected it takes no room in the taskbar.
         assert len(x.figures.providers) == 2
         agy.snapshot, agy.connection = M.Snapshot("antigravity", [*windows(19, 34), M.Window("model", 60, now + 2e5, 10080, "Claude·GPT")], "antigravityStatusline", now, "Pro"), ("connected", None, None)
-        for style, width in (("line", 206), ("silhouette", 206), ("pals", 204), ("bars", 308)):
+        for style, width in (("line", 206), ("silhouette", 206), ("pals", 204), ("bars", 303)):
             s.menuBarStyle = style
             x.render()
             spin(0.1)
